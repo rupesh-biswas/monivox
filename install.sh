@@ -20,9 +20,9 @@ KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
 default_identity() {
     if security find-certificate -c "$CERT_NAME" "$KEYCHAIN" >/dev/null 2>&1; then
-        echo "$CERT_NAME"
+        printf "%s\n" "$CERT_NAME"
     else
-        echo "-"
+        printf "%s\n" "-"
     fi
 }
 SIGN_IDENTITY="${SIGN_IDENTITY:-$(default_identity)}"
