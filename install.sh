@@ -9,6 +9,7 @@ set -euo pipefail
 NAME=Desklevel
 # The ID of Monivox, which became this app, so macOS sees an update.
 ID=io.github.rupesh-biswas.monivox
+OLD_ID=io.github.rupesh-biswas.displaymatch
 SOURCE="https://github.com/rupesh-biswas/monivox/archive/refs/heads/${BRANCH:-main}.tar.gz"
 MIN_MACOS=15.0
 MIN_SDK=26
@@ -26,6 +27,7 @@ fail() {
 }
 
 run_from_github() {
+    [[ "$1" == install ]] || fail "To build without installing, clone the repository first."
     local folder
     folder="$(mktemp -d)"
     trap "rm -rf '$folder'" EXIT
@@ -64,13 +66,13 @@ make_cert() {
     # double quotes expand $work now; the trap runs after this function's locals are gone
     trap "rm -rf '$work'" EXIT
     local pass
-    pass="$(openssl rand -hex 16)"
-    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$CERT_NAME" \
+    pass="$(/usr/bin/openssl rand -hex 16)"
+    /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$CERT_NAME" \
         -addext "basicConstraints=critical,CA:false" \
         -addext "keyUsage=critical,digitalSignature" \
         -addext "extendedKeyUsage=critical,codeSigning" \
         -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
-    openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -out "$work/id.p12" -passout "pass:$pass"
+    /usr/bin/openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -out "$work/id.p12" -passout "pass:$pass"
     security import "$work/id.p12" -k "$KEYCHAIN" -P "$pass" -T /usr/bin/codesign >/dev/null
     echo "Created \"$CERT_NAME\" in the login keychain. Run ./install.sh to sign with it."
 }
@@ -87,7 +89,7 @@ build() {
     mkdir -p "$tools" "$app/Contents/Resources" build/AppIcon.iconset
     cp src/Info.plist "$app/Contents/Info.plist"
 
-    local warnings=(-fobjc-arc -Wall -Wextra -Werror -O2 "-mmacosx-version-min=$MIN_MACOS")
+    local warnings=(-arch arm64 -fobjc-arc -Wall -Wextra -Werror -O2 "-mmacosx-version-min=$MIN_MACOS")
     clang $warnings src/ddc.m -framework Foundation -framework IOKit -o "$tools/ddc"
     clang $warnings src/volume-keys.m -framework AppKit -framework ApplicationServices -framework CoreAudio -framework IOKit -o "$tools/volume-keys"
     clang $warnings -c src/engine.m -o build/engine.o
@@ -123,38 +125,44 @@ stop_app() {
     pkill -KILL -f "$2" || true
 }
 
-# Monivox and Display Match became this app. The saved match moves along.
+# Monivox and Display Match became this app.
 remove_old_apps() {
-    local old=io.github.rupesh-biswas.displaymatch
-    local match="$HOME/Library/Application Support/displaymatch"
     stop_app "$ID" "$HOME/Applications/Monivox.app/Contents/MacOS/monivox"
-    stop_app "$old" "$HOME/Applications/Display Match.app/Contents/MacOS/DisplayMatch"
-    if [[ -d "$HOME/Applications/Monivox.app" ]]; then
-        defaults write "$ID" volumeKeys -bool true
-    fi
+    stop_app "$OLD_ID" "$HOME/Applications/Display Match.app/Contents/MacOS/DisplayMatch"
     rm -rf "$HOME/Applications/Monivox.app" "$HOME/Applications/Display Match.app"
-    rm -f "$AGENTS/$old.plist" "$HOME/.local/bin/monivox" "$HOME/.local/bin/displaymatch"
-    if [[ -d "$match" && ! -d "$DATA" ]]; then
-        mv "$match" "$DATA"
-    fi
+    rm -f "$AGENTS/$OLD_ID.plist"
+    rm -f "$HOME/.local/bin/monivox" "$HOME/.local/bin/displaymatch" || true
 }
 
 install_app() {
     build
+    mkdir -p "$HOME/Applications" "$AGENTS"
+    [[ -w "$HOME/Applications" && -w "$AGENTS" ]] || fail "Cannot write to $HOME/Applications or $AGENTS. Nothing was changed."
     # macOS ties the permission to the signature. A new signature needs the switch turned on once more.
     local before="$HOME/Applications/Monivox.app"
     [[ -d "$APP" ]] && before="$APP"
+    local new_signature=""
     if [[ -d "$before" && "$(designated_requirement "$before")" != "$(designated_requirement "build/$NAME.app")" ]]; then
-        tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
-        echo "New signature: if you use the volume keys, switch on $NAME in Accessibility settings again."
+        new_signature=1
+    fi
+    if [[ -d "$HOME/Applications/Monivox.app" ]]; then
+        defaults write "$ID" volumeKeys -bool true
     fi
     remove_old_apps
     stop_app "$ID" "$APP/Contents/MacOS/$NAME"
-    mkdir -p "$HOME/Applications" "$AGENTS" "$(dirname "$CLI_LINK")"
+    # Only now: taking the permission from a running key listener can freeze all input.
+    if [[ -n "$new_signature" ]]; then
+        tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
+        echo "New signature: if you use the volume keys, switch on $NAME in Accessibility settings again."
+    fi
+    # The match that Display Match saved moves along.
+    local match="$HOME/Library/Application Support/displaymatch"
+    if [[ -d "$match" && ! -d "$DATA" ]]; then
+        mv "$match" "$DATA"
+    fi
     rm -rf "$APP"
     # Moved, not copied, so Spotlight shows one app.
     mv "build/$NAME.app" "$APP"
-    ln -sf "$APP/Contents/MacOS/volume-keys" "$CLI_LINK"
     cat > "$AGENTS/$ID.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -172,19 +180,27 @@ install_app() {
 </plist>
 PLIST
     launchctl bootstrap "gui/$(id -u)" "$AGENTS/$ID.plist"
+    # The app works without its command line tool.
+    { mkdir -p "${CLI_LINK:h}" && ln -sf "$APP/Contents/MacOS/volume-keys" "$CLI_LINK"; } || print -u2 "Could not create $CLI_LINK, so the command line tool is missing."
     echo "Installed and started. Open $NAME from Spotlight or its two screens in the menu bar. Log: $LOG"
 }
 
 uninstall_app() {
+    remove_old_apps
     stop_app "$ID" "$APP/Contents/MacOS/$NAME"
-    rm -f "$AGENTS/$ID.plist" "$CLI_LINK"
+    rm -f "$AGENTS/$ID.plist"
+    rm -f "$CLI_LINK" || true
     rm -rf "$APP"
     tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
     echo "Removed $NAME. Monitor Settings you changed stay on the monitor. Your saved values stay in $DATA."
 }
 
 main() {
-    local folder="${ZSH_ARGZERO:A:h}"
+    # As one line from the web there is no file, and sources in the current folder are not ours.
+    local folder=""
+    if [[ -f "$ZSH_ARGZERO" && "${ZSH_ARGZERO:t}" == install.sh ]]; then
+        folder="${ZSH_ARGZERO:A:h}"
+    fi
     local task="${1:-install}"
     case "$task" in
         install|build) check_mac ;;

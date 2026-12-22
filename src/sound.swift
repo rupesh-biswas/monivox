@@ -158,7 +158,7 @@ final class VolumeKeys: ObservableObject {
         helper = process
         // Without the permission it ends within a second.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            if self.helper === process {
+            if self.helper === process, process.isRunning {
                 self.needsPermission = false
             }
         }
@@ -174,8 +174,13 @@ final class VolumeKeys: ObservableObject {
         guard helper === process else {
             return
         }
-        helper = nil
         needsPermission = process.terminationStatus == Self.noPermission
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.start() }
+        // It stays `helper` until the next try, so switching off and on never leaves two tries waiting.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if self.helper === process {
+                self.helper = nil
+                self.start()
+            }
+        }
     }
 }

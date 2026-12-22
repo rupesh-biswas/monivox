@@ -70,6 +70,7 @@ static NSString *connection_named(UInt32 transport) {
     int _most;
     NSNumber *_wanted;
     BOOL _asking;
+    BOOL _missed;
 }
 
 + (DMSound *)speakers {
@@ -165,8 +166,6 @@ static NSString *connection_named(UInt32 transport) {
 }
 
 - (void)setChosen:(AudioObjectID)device {
-    // A volume meant for the last monitor must not reach the next one.
-    _wanted = nil;
     _refused = nil;
     set(kAudioObjectSystemObject, _default, kAudioObjectPropertyScopeGlobal, &device, sizeof(device));
     NSLog(@"sound %@ %@", _scope == kAudioObjectPropertyScopeOutput ? @"to" : @"from", name_of(device));
@@ -247,14 +246,22 @@ static NSString *connection_named(UInt32 transport) {
     if (_refused != nil || self.reading || self.volume >= 0) {
         return _refused;
     }
-    return self.monitor != nil
-        ? @"This monitor does not take its volume from a Mac. Use its own buttons, or turn on DDC/CI in its menu."
-        : @"This device has no volume that a Mac can set.";
+    if (self.monitor == nil) {
+        return @"This device has no volume that a Mac can set.";
+    }
+    return _most > 0
+        ? @"This monitor does not answer right now."
+        : @"This monitor does not take its volume from a Mac. Use its own buttons, or turn on DDC/CI in its menu.";
 }
 
 // Sends the last wanted volume, or only asks for the current one.
 - (void)refresh {
     NSString *monitor = self.monitor;
+    BOOL known = [monitor isEqualToString:_monitor];
+    if (!known) {
+        // A volume meant for one monitor must never reach another.
+        _wanted = nil;
+    }
     if (monitor == nil || _asking) {
         return;
     }
@@ -268,10 +275,17 @@ static NSString *connection_named(UInt32 transport) {
             [self refresh];
             return;
         }
+        // One missed answer proves nothing, so ask once more.
+        if (now < 0 && known && self->_level >= 0 && !self->_missed) {
+            self->_missed = YES;
+            [self refresh];
+            return;
+        }
+        self->_missed = NO;
         self->_monitor = monitor;
         self->_level = now;
         // Only a plain read tells the highest value.
-        self->_most = most > 0 ? most : self->_most;
+        self->_most = most > 0 ? most : known ? self->_most : 0;
         [self announce];
     }];
 }
