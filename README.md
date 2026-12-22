@@ -6,7 +6,7 @@ When a Mac sends sound to a monitor over USB-C, DisplayPort or HDMI, macOS greys
 
 - **Volume up, down and mute keys** adjust the monitor whenever a monitor is the sound output.
 - **Everything else is untouched.** With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
-- **On-screen level** in the macOS style: a glass capsule at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
+- **On-screen level** in the macOS style: a glass capsule at the top right, under the menu bar, on the screen with the pointer, with the level as a percentage. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
 - **Command line:** `monivox`, `monivox 40`, `monivox +5`, `monivox -5`.
 - One small native binary (Objective-C, Apple frameworks only). No dependencies, no network, no Dock icon.
 

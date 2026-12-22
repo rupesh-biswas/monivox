@@ -210,6 +210,7 @@ static int clamp(int value, int maximum) {
 #define HUD_RIGHT_INSET 30
 #define HUD_TOP_GAP 8
 #define HUD_SEGMENTS 16
+#define HUD_PERCENT_WIDTH 44
 
 @interface MonivoxLevelBar : NSView
 @property (nonatomic) double fraction;
@@ -243,6 +244,7 @@ static NSPanel *hud_panel = nil;
 static NSImageView *hud_icon = nil;
 static MonivoxLevelBar *hud_bar = nil;
 static NSTextField *hud_error = nil;
+static NSTextField *hud_percent = nil;
 static NSTimer *hud_timer = nil;
 
 // macOS shows its indicator where the user is looking; the pointer's screen is the closest signal.
@@ -300,8 +302,16 @@ static void build_hud(void) {
     hud_icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:20 weight:NSFontWeightMedium];
     [content addSubview:hud_icon];
 
-    hud_bar = [[MonivoxLevelBar alloc] initWithFrame:NSMakeRect(61, 0, HUD_WIDTH - 61 - 30, HUD_HEIGHT)];
+    hud_bar = [[MonivoxLevelBar alloc] initWithFrame:NSMakeRect(61, 0, HUD_WIDTH - 61 - 30 - HUD_PERCENT_WIDTH, HUD_HEIGHT)];
     [content addSubview:hud_bar];
+
+    // monospaced digits keep the bar still while the number changes width
+    hud_percent = [NSTextField labelWithString:@""];
+    hud_percent.frame = NSMakeRect(HUD_WIDTH - 24 - HUD_PERCENT_WIDTH, (HUD_HEIGHT - 18) / 2.0, HUD_PERCENT_WIDTH, 18);
+    hud_percent.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium];
+    hud_percent.textColor = NSColor.labelColor;
+    hud_percent.alignment = NSTextAlignmentRight;
+    [content addSubview:hud_percent];
 
     hud_error = [NSTextField labelWithString:@""];
     hud_error.frame = NSMakeRect(61, (HUD_HEIGHT - 18) / 2.0, HUD_WIDTH - 61 - 20, 18);
@@ -331,6 +341,8 @@ static void show_hud(NSString *display, int volume, int maximum, NSString *error
     }
     hud_error.hidden = error == nil;
     hud_bar.hidden = error != nil;
+    hud_percent.hidden = error != nil;
+    hud_percent.stringValue = [NSString stringWithFormat:@"%d%%", (int)lround(fraction * 100)];
     hud_bar.fraction = fraction;
     hud_bar.needsDisplay = YES;
 
