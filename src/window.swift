@@ -457,8 +457,8 @@ struct MenuContent: View {
         Button("Auto Set All Screens") { model.engine.setAllAutomatically() }
             .disabled(!model.engine.matching)
         Divider()
-        DevicePicker(title: "Speakers", sound: .speakers)
-        DevicePicker(title: "Microphone", sound: .microphones)
+        DevicePicker(title: "Speakers", sound: .speakers, inMenu: true)
+        DevicePicker(title: "Microphone", sound: .microphones, inMenu: true)
         Divider()
         Button("Open \(appName)") {
             openWindow(id: "main")

@@ -113,16 +113,23 @@ struct DevicePicker: View {
     @EnvironmentObject private var model: Model
     let title: String
     let sound: DMSound
+    var inMenu = false
 
     var body: some View {
         let screens = model.engine.screens
-        Picker(title, selection: chosen) {
+        Picker(selection: chosen) {
             ForEach(sound.devices, id: \.deviceID) { device in
                 // For macOS sound to a monitor on USB-C is DisplayPort. The window names the cable the same way everywhere.
                 let connection = screens.first { $0.name == device.name }?.connection ?? device.connection
                 // No colors: a menu paints them as they are, and gray cannot be read on a dark one.
                 Text("\(device.name), \(connection)")
                     .tag(device.deviceID)
+            }
+        } label: {
+            Text(title)
+            // A second line, so the closed menu shows what is in use.
+            if inMenu, let device = sound.devices.first(where: { $0.deviceID == sound.chosen }) {
+                Text(device.name)
             }
         }
     }
