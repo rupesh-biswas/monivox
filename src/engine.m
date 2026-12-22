@@ -559,6 +559,8 @@ static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSSt
     // By display id: untouched color table, and the change now in effect.
     NSMutableDictionary<NSNumber *, NSArray<NSData *> *> *_tables;
     NSMutableDictionary<NSNumber *, NSString *> *_applied;
+    // Last value of red, green and blue as sent.
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *_ends;
 }
 
 + (DMEngine *)shared {
@@ -579,7 +581,7 @@ static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSSt
 // -- Saved state
 
 static NSString *state_folder(void) {
-    NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/displaymatch"];
+    NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Desklevel"];
     [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
     return folder;
 }
@@ -604,6 +606,7 @@ static NSString *state_path(void) {
     _options = [NSMutableDictionary dictionary];
     _asked = [NSMutableDictionary dictionary];
     _applied = [NSMutableDictionary dictionary];
+    _ends = [NSMutableDictionary dictionary];
     _queue = dispatch_queue_create("ddc", DISPATCH_QUEUE_SERIAL);
     NSData *data = [NSData dataWithContentsOfFile:state_path()];
     if (data != nil) {
@@ -1021,6 +1024,15 @@ static double with_hand(NSDictionary *entry, double nits) {
 }
 
 // Sends only the newest value of each setting, then reads them all again, because one can move others.
+- (void)monitor:(NSString *)name setting:(NSString *)code to:(NSNumber *)value then:(void (^)(int, int))done {
+    dispatch_async(_queue, ^{
+        NSString *answer = run_ddc(name, value ? @[code, value.stringValue] : @[code]);
+        int now = number_after(value ? @"read back " : @"current=", answer);
+        int most = number_after(@"max=", answer);
+        dispatch_async(dispatch_get_main_queue(), ^{ done(now, most); });
+    });
+}
+
 - (void)ask:(NSString *)name for:(NSDictionary<NSString *, NSNumber *> *)values {
     BOOL busy = _asked[name].count > 0;
     _asked[name] = _asked[name] ?: [NSMutableDictionary dictionary];
@@ -1116,6 +1128,28 @@ static double with_hand(NSDictionary *entry, double nits) {
         return;
     }
     _applied[key] = change;
+    _ends[key] = @[@(table[0][count - 1]), @(table[1][count - 1]), @(table[2][count - 1])];
+}
+
+// macOS drops color tables after some changes, now and then seconds later and without a notice.
+- (void)keepColors {
+    for (NSScreen *screen in NSScreen.screens) {
+        NSNumber *key = @(screen_id(screen));
+        CGGammaValue table[3][1024];
+        uint32_t count = 0;
+        if (_applied[key] == nil || CGGetDisplayTransferByTable(screen_id(screen), 1024, table[0], table[1], table[2], &count) != kCGErrorSuccess || count == 0) {
+            continue;
+        }
+        float off = 0;
+        for (int channel = 0; channel < 3; channel++) {
+            off = MAX(off, fabsf(table[channel][count - 1] - [_ends[key][channel] floatValue]));
+        }
+        if (off > 0.01f) {
+            NSLog(@"%@ lost its colors, set again", screen.localizedName);
+            [_applied removeObjectForKey:key];
+            [self applyScreen:screen];
+        }
+    }
 }
 
 - (void)setMac:(NSScreen *)screen linear:(float)linear {
@@ -1370,6 +1404,9 @@ static double with_hand(NSDictionary *entry, double nits) {
         }
     }
     [self readRoom];
+    if (_matching) {
+        [self keepColors];
+    }
     [self keepMacAutoOff];
     [self followBrightnessKeys];
     if (++_samples % RETRY_SAMPLES == 0) {
@@ -1664,14 +1701,8 @@ static double with_hand(NSDictionary *entry, double nits) {
         NSArray *places = [NSScreen.screens valueForKey:@"frame"];
         if (![self.layout isEqualToString:self->_layout]) {
             [self findScreensAfter:3];
-        } else if (![places isEqual:self->_places]) {
-            // A moved screen can lose its colors, at once or a moment later.
-            for (NSNumber *seconds in @[@0, @3]) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds.intValue * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                    [self->_applied removeAllObjects];
-                    [self applyAll];
-                });
-            }
+        } else if (![places isEqual:self->_places] && self->_matching) {
+            [self keepColors];
         }
         self->_places = places;
         [self announce];

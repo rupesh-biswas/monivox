@@ -5,21 +5,23 @@
     <key>CFBundleIdentifier</key>
     <string>io.github.rupesh-biswas.monivox</string>
     <key>CFBundleName</key>
-    <string>Monivox</string>
+    <string>Desklevel</string>
     <key>CFBundleDisplayName</key>
-    <string>Monivox</string>
+    <string>Desklevel</string>
     <key>CFBundleExecutable</key>
-    <string>monivox</string>
+    <string>Desklevel</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>0.3.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>3</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
-    <string>12.0</string>
+    <string>15.0</string>
     <key>LSUIElement</key>
     <true/>
 </dict>

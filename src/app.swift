@@ -1,9 +1,9 @@
-// Display Match: window, menu bar icon and app life cycle. The engine does the work.
+// Window, menu bar icon and app life cycle. engine.m and sound.m do the work.
 import SwiftUI
 
 @main
 enum Main {
-    static let lightNotice = Notification.Name("io.github.rupesh-biswas.displaymatch.light")
+    static let lightNotice = Notification.Name("io.github.rupesh-biswas.monivox.light")
     @MainActor static var ready = false
 
     @MainActor static func main() {
@@ -17,12 +17,12 @@ enum Main {
                 lightNotice, object: arguments.dropFirst().first, userInfo: nil, deliverImmediately: true)
         default:
             ready = DMEngine.shared.load()
-            DisplayMatchApp.main()
+            DesklevelApp.main()
         }
     }
 }
 
-struct DisplayMatchApp: App {
+struct DesklevelApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @AppStorage(menuBarIconKey) private var menuBarIcon = true
     @Environment(\.openWindow) private var openWindow
@@ -31,7 +31,7 @@ struct DisplayMatchApp: App {
 
     var body: some Scene {
         let _ = delegate.showWindow = { openWindow(id: "main") }
-        Window("Display Match", id: "main") {
+        Window(appName, id: "main") {
             MainView()
                 .environmentObject(model)
                 .onAppear { delegate.windowOpened() }
@@ -43,7 +43,7 @@ struct DisplayMatchApp: App {
         .defaultSize(width: 520, height: 760)
         .commands { CommandGroup(replacing: .help) {} }
 
-        MenuBarExtra("Display Match", systemImage: "sun.max", isInserted: $menuBarIcon) {
+        MenuBarExtra(appName, systemImage: "display.2", isInserted: $menuBarIcon) {
             MenuContent()
                 .environmentObject(model)
         }
@@ -63,12 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard Main.ready else {
             let alert = NSAlert()
-            alert.messageText = "Display Match can’t control screens on this version of macOS."
+            alert.messageText = "\(appName) can’t control screens on this version of macOS."
             alert.informativeText = "It uses parts of macOS that Apple can change in an update. Nothing was changed."
             alert.runModal()
             exit(0)
         }
         engine.start()
+        VolumeKeys.shared.start()
 
         signal(SIGTERM, SIG_IGN)
         stopRequest = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
@@ -98,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        VolumeKeys.shared.stop()
         engine.stop { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }

@@ -17,9 +17,7 @@ jobs:
           persist-credentials: false
       - name: Build app and icon
         run: ./install.sh build
-      - name: Check help runs
-        run: build/Monivox.app/Contents/MacOS/monivox --help
-      - name: Build Display Match
-        run: display-match/install.sh build
-      - name: Check Display Match
-        run: '"display-match/build/Display Match.app/Contents/MacOS/DisplayMatch" selfcheck'
+      - name: Check the engine
+        run: build/Desklevel.app/Contents/MacOS/Desklevel selfcheck
+      - name: Check the volume keys helper
+        run: build/Desklevel.app/Contents/MacOS/volume-keys --help

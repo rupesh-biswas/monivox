@@ -1,22 +1,49 @@
 #!/bin/zsh
-# Monivox installer.
-#   ./install.sh            build, install to ~/Applications, start at login
-#   ./install.sh build      build only (build/Monivox.app)
-#   ./install.sh uninstall  stop, remove app, agent and permission entry
-#   ./install.sh make-cert  create a local signing certificate so rebuilds keep the Accessibility permission
-# Signs with "Monivox Local Signing" when that certificate exists, else ad-hoc; SIGN_IDENTITY overrides.
+# Desklevel installer. Works on its own, then it downloads the source first, or from a clone:
+#   ./install.sh            build, install to ~/Applications, start now and at every login
+#   ./install.sh build      build only (build/Desklevel.app)
+#   ./install.sh uninstall  put brightness and color back, stop and remove
+#   ./install.sh make-cert  create a local signing certificate, so updates keep the Accessibility permission
 set -euo pipefail
-cd "$(dirname "$0")"
 
-APP_NAME=Monivox
-BUNDLE_ID=io.github.rupesh-biswas.monivox
-APP_DIR="$HOME/Applications/$APP_NAME.app"
-AGENT="$HOME/Library/LaunchAgents/$BUNDLE_ID.plist"
-LOG="$HOME/Library/Logs/monivox.log"
-CLI_LINK="$HOME/.local/bin/monivox"
-PROMPT_MARKER="$HOME/Library/Caches/$BUNDLE_ID.prompted"
+NAME=Desklevel
+# The ID of Monivox, which became this app, so macOS sees an update.
+ID=io.github.rupesh-biswas.monivox
+SOURCE="https://github.com/rupesh-biswas/monivox/archive/refs/heads/${BRANCH:-main}.tar.gz"
+MIN_MACOS=15.0
+MIN_SDK=26
+APP="$HOME/Applications/$NAME.app"
+AGENTS="$HOME/Library/LaunchAgents"
+LOG="$HOME/Library/Logs/$NAME.log"
+DATA="$HOME/Library/Application Support/$NAME"
+CLI_LINK="$HOME/.local/bin/desklevel"
 CERT_NAME="Monivox Local Signing"
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
+
+fail() {
+    print -u2 "$1"
+    exit 1
+}
+
+run_from_github() {
+    local folder
+    folder="$(mktemp -d)"
+    trap "rm -rf '$folder'" EXIT
+    echo "Downloading $NAME…"
+    curl -fsSL "$SOURCE" | tar -xz -C "$folder" --strip-components 1
+    "$folder/install.sh" "$1"
+}
+
+check_mac() {
+    autoload -Uz is-at-least
+    [[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" == 1 ]] || fail "$NAME needs a Mac with Apple silicon."
+    is-at-least "$MIN_MACOS" "$(sw_vers -productVersion)" || fail "$NAME needs macOS $MIN_MACOS or later."
+    if ! xcode-select -p >/dev/null 2>&1; then
+        xcode-select --install >/dev/null 2>&1 || true
+        fail "$NAME is built on your Mac with Apple's Command Line Tools. Click Install in the window that opened, then run this again."
+    fi
+    is-at-least "$MIN_SDK" "$(xcrun --show-sdk-version)" || fail "Update the Command Line Tools in System Settings > General > Software Update, then run this again."
+}
 
 default_identity() {
     if security find-certificate -c "$CERT_NAME" "$KEYCHAIN" >/dev/null 2>&1; then
@@ -25,7 +52,6 @@ default_identity() {
         printf "%s\n" "-"
     fi
 }
-SIGN_IDENTITY="${SIGN_IDENTITY:-$(default_identity)}"
 
 # Self-signed, code signing only, valid 10 years, kept in the login keychain; codesign alone may use the key.
 make_cert() {
@@ -51,92 +77,131 @@ make_cert() {
 
 # The designated requirement is what macOS ties the permission to; empty when nothing is installed.
 designated_requirement() {
-    codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p'
+    codesign -d -r- "$1" 2>&1 | sed -n 's/^#* *designated => //p'
 }
 
 build() {
-    local app="build/$APP_NAME.app"
+    local app="build/$NAME.app"
+    local tools="$app/Contents/MacOS"
     rm -rf build
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" build/AppIcon.iconset
-    cp Info.plist "$app/Contents/Info.plist"
+    mkdir -p "$tools" "$app/Contents/Resources" build/AppIcon.iconset
+    cp src/Info.plist "$app/Contents/Info.plist"
 
-    clang -fobjc-arc -Wall -Wextra -Werror -O2 monivox.m \
-        -framework IOKit -framework CoreFoundation -framework AppKit \
-        -framework ApplicationServices -framework CoreAudio \
-        -o "$app/Contents/MacOS/monivox"
+    local warnings=(-fobjc-arc -Wall -Wextra -Werror -O2 "-mmacosx-version-min=$MIN_MACOS")
+    clang $warnings src/ddc.m -framework Foundation -framework IOKit -o "$tools/ddc"
+    clang $warnings src/volume-keys.m -framework AppKit -framework ApplicationServices -framework CoreAudio -framework IOKit -o "$tools/volume-keys"
+    clang $warnings -c src/engine.m -o build/engine.o
+    clang $warnings -c src/sound.m -o build/sound.o
+    swiftc -O -swift-version 5 -parse-as-library -target "arm64-apple-macos$MIN_MACOS" -import-objc-header src/sound.h \
+        src/app.swift src/window.swift src/sound.swift build/engine.o build/sound.o \
+        -framework AppKit -framework CoreAudio -framework IOKit -o "$tools/$NAME"
 
-    clang -fobjc-arc -Wall -Wextra -Werror -O2 mkicon.m -framework AppKit -o build/mkicon
+    clang $warnings src/mkicon.m -framework AppKit -o build/mkicon
     build/mkicon build/icon1024.png
+    local px
     for px in 16 32 128 256 512; do
         sips -z $px $px build/icon1024.png --out "build/AppIcon.iconset/icon_${px}x${px}.png" >/dev/null
         sips -z $((px * 2)) $((px * 2)) build/icon1024.png --out "build/AppIcon.iconset/icon_${px}x${px}@2x.png" >/dev/null
     done
     iconutil -c icns build/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 
-    codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$app"
+    local identity="${SIGN_IDENTITY:-$(default_identity)}"
+    codesign --force --sign "$identity" "$tools/ddc" "$tools/volume-keys"
+    codesign --force --sign "$identity" --identifier "$ID" "$app"
     codesign --verify --strict "$app"
     echo "built $app"
 }
 
-stop_agent() {
-    launchctl bootout "gui/$(id -u)/$BUNDLE_ID" 2>/dev/null || true
+# usage: stop_app <login agent> <program>. Asked to stop, the app first puts every screen back, which takes a few seconds.
+stop_app() {
+    launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
+    pkill -TERM -f "$2" || true
+    local tries=100
+    while pgrep -qf "$2" && (( tries-- > 0 )); do
+        sleep 0.1
+    done
+    pkill -KILL -f "$2" || true
+}
+
+# Monivox and Display Match became this app. The saved match moves along.
+remove_old_apps() {
+    local old=io.github.rupesh-biswas.displaymatch
+    local match="$HOME/Library/Application Support/displaymatch"
+    stop_app "$ID" "$HOME/Applications/Monivox.app/Contents/MacOS/monivox"
+    stop_app "$old" "$HOME/Applications/Display Match.app/Contents/MacOS/DisplayMatch"
+    if [[ -d "$HOME/Applications/Monivox.app" ]]; then
+        defaults write "$ID" volumeKeys -bool true
+    fi
+    rm -rf "$HOME/Applications/Monivox.app" "$HOME/Applications/Display Match.app"
+    rm -f "$AGENTS/$old.plist" "$HOME/.local/bin/monivox" "$HOME/.local/bin/displaymatch"
+    if [[ -d "$match" && ! -d "$DATA" ]]; then
+        mv "$match" "$DATA"
+    fi
 }
 
 install_app() {
     build
-    stop_agent
-    # A new identity (any ad-hoc rebuild, or a signing change) voids the old grant; clear it so the new one prompts cleanly.
-    local old_requirement=""
-    if [[ -d "$APP_DIR" ]]; then
-        old_requirement="$(designated_requirement "$APP_DIR")"
+    # macOS ties the permission to the signature. A new signature needs the switch turned on once more.
+    local before="$HOME/Applications/Monivox.app"
+    [[ -d "$APP" ]] && before="$APP"
+    if [[ -d "$before" && "$(designated_requirement "$before")" != "$(designated_requirement "build/$NAME.app")" ]]; then
+        tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
+        echo "New signature: if you use the volume keys, switch on $NAME in Accessibility settings again."
     fi
-    local new_requirement
-    new_requirement="$(designated_requirement "build/$APP_NAME.app")"
-    if [[ -d "$APP_DIR" && "$old_requirement" != "$new_requirement" ]]; then
-        tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
-        echo "Signing identity changed: turn Monivox on again in Accessibility."
-    fi
-    mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents" "$(dirname "$CLI_LINK")"
-    rm -f "$PROMPT_MARKER"
-    rm -rf "$APP_DIR"
-    ditto "build/$APP_NAME.app" "$APP_DIR"
-    ln -sf "$APP_DIR/Contents/MacOS/monivox" "$CLI_LINK"
-
-    cat > "$AGENT" <<PLIST
+    remove_old_apps
+    stop_app "$ID" "$APP/Contents/MacOS/$NAME"
+    mkdir -p "$HOME/Applications" "$AGENTS" "$(dirname "$CLI_LINK")"
+    rm -rf "$APP"
+    # Moved, not copied, so Spotlight shows one app.
+    mv "build/$NAME.app" "$APP"
+    ln -sf "$APP/Contents/MacOS/volume-keys" "$CLI_LINK"
+    cat > "$AGENTS/$ID.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>Label</key><string>$BUNDLE_ID</string>
+    <key>Label</key><string>$ID</string>
     <key>ProgramArguments</key>
-    <array><string>$APP_DIR/Contents/MacOS/monivox</string><string>--keys</string></array>
+    <array><string>$APP/Contents/MacOS/$NAME</string><string>--background</string></array>
     <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
+    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+    <key>LimitLoadToSessionType</key><string>Aqua</string>
     <key>ProcessType</key><string>Interactive</string>
-    <key>StandardOutPath</key><string>$LOG</string>
     <key>StandardErrorPath</key><string>$LOG</string>
 </dict>
 </plist>
 PLIST
-    launchctl bootstrap "gui/$(id -u)" "$AGENT"
-
-    echo "Installed $APP_DIR and started it."
-    echo "Turn on Monivox in System Settings > Privacy & Security > Accessibility; the volume keys work right after."
-    echo "Command line: monivox (needs $(dirname "$CLI_LINK") on PATH). Log: $LOG"
+    launchctl bootstrap "gui/$(id -u)" "$AGENTS/$ID.plist"
+    echo "Installed and started. Open $NAME from Spotlight or its two screens in the menu bar. Log: $LOG"
 }
 
 uninstall_app() {
-    stop_agent
-    rm -f "$AGENT" "$CLI_LINK" "$PROMPT_MARKER"
-    rm -rf "$APP_DIR"
-    tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
-    echo "Removed Monivox."
+    stop_app "$ID" "$APP/Contents/MacOS/$NAME"
+    rm -f "$AGENTS/$ID.plist" "$CLI_LINK"
+    rm -rf "$APP"
+    tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
+    echo "Removed $NAME. Monitor Settings you changed stay on the monitor. Your saved values stay in $DATA."
 }
 
-case "${1:-install}" in
-    build) build ;;
-    install) install_app ;;
-    uninstall) uninstall_app ;;
-    make-cert) make_cert ;;
-    *) echo "usage: ./install.sh [install|build|uninstall|make-cert]" >&2; exit 2 ;;
-esac
+main() {
+    local folder="${ZSH_ARGZERO:A:h}"
+    local task="${1:-install}"
+    case "$task" in
+        install|build) check_mac ;;
+        uninstall) uninstall_app; return ;;
+        make-cert) make_cert; return ;;
+        *) fail "usage: ./install.sh [install|build|uninstall|make-cert]" ;;
+    esac
+    if [[ ! -f "$folder/src/engine.m" ]]; then
+        run_from_github "$task"
+        return
+    fi
+    cd "$folder"
+    if [[ "$task" == build ]]; then
+        build
+    else
+        install_app
+    fi
+}
+
+main "$@"

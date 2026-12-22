@@ -1,6 +1,7 @@
 // What people see: the main window, the menu bar menu and the test cards.
 import SwiftUI
 
+let appName = "Desklevel"
 let menuBarIconKey = "menuBarIcon"
 let displaySettings = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension")!
 
@@ -91,6 +92,18 @@ final class Model: ObservableObject {
 }
 
 struct MainView: View {
+    @AppStorage("tab") private var tab = "screens"
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Tab("Screens", systemImage: "display", value: "screens") { ScreensView() }
+            Tab("Sound", systemImage: "speaker.wave.2", value: "sound") { SoundView() }
+        }
+        .frame(minWidth: 460, minHeight: 360)
+    }
+}
+
+struct ScreensView: View {
     @EnvironmentObject private var model: Model
     @AppStorage(menuBarIconKey) private var menuBarIcon = true
 
@@ -166,7 +179,6 @@ struct MainView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 460, minHeight: 360)
     }
 }
 
@@ -443,12 +455,15 @@ struct MenuContent: View {
         Button("Auto Set All Screens") { model.engine.setAllAutomatically() }
             .disabled(!model.engine.matching)
         Divider()
-        Button("Open Display Match") {
+        DevicePicker(title: "Speakers", sound: .speakers)
+        DevicePicker(title: "Microphone", sound: .microphones)
+        Divider()
+        Button("Open \(appName)") {
             openWindow(id: "main")
             NSApp.activate()
         }
         Divider()
-        Button("Quit Display Match") { NSApp.terminate(nil) }
+        Button("Quit \(appName)") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }

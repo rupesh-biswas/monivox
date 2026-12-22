@@ -1,7 +1,7 @@
-// Monivox: volume keys for monitor speakers on Apple Silicon Macs.
-// macOS gives DisplayPort and HDMI audio no volume control; Monivox sets the monitor's own
+// Volume keys for monitor speakers, and the desklevel command line tool.
+// macOS gives DisplayPort and HDMI audio no volume control; this sets the monitor's own
 // speaker volume over DDC/CI (VCP 0x62) instead.
-// Usage: monivox | monivox 40 | monivox +5 | monivox -5 | monivox --keys | monivox --hud 40
+// Usage: desklevel | desklevel 40 | desklevel +5 | desklevel -5 | desklevel --keys [--ask] | desklevel --hud 40
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -474,30 +474,27 @@ static void start_background_app(void) {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 }
 
-static NSString *prompt_marker_path(void) {
-    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/io.github.rupesh-biswas.monivox.prompted"];
-}
-
-// AXIsProcessTrusted keeps its first answer for the life of a process, so while waiting the listener
-// exits and launchd starts a fresh one. The system prompt shows once per install (install.sh clears the marker).
-static int wait_for_permission(void) {
-    NSString *marker = prompt_marker_path();
-    if (![NSFileManager.defaultManager fileExistsAtPath:marker]) {
+// AXIsProcessTrusted keeps its first answer for the life of a process, so this one ends and the app starts the next.
+static int leave_without_permission(BOOL ask) {
+    if (ask) {
         NSDictionary *options = @{(__bridge id)kAXTrustedCheckOptionPrompt: @YES};
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
-        [NSFileManager.defaultManager createFileAtPath:marker contents:nil attributes:nil];
+        // The system prompt opens a moment later.
+        sleep(1);
     }
-    NSLog(@"waiting for permission: System Settings > Privacy & Security > Accessibility > Monivox");
-    sleep(10);
     return 75;
 }
 
-static int run_key_listener(void) {
-    start_background_app();
+static int run_key_listener(BOOL ask) {
     if (!AXIsProcessTrusted()) {
-        return wait_for_permission();
+        return leave_without_permission(ask);
     }
-    ddc_queue = dispatch_queue_create("monivox.ddc", DISPATCH_QUEUE_SERIAL);
+    // Without the app nobody could switch the keys off.
+    dispatch_source_t app = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)getppid(), DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(app, ^{ exit(0); });
+    dispatch_resume(app);
+    start_background_app();
+    ddc_queue = dispatch_queue_create("volume-keys.ddc", DISPATCH_QUEUE_SERIAL);
     event_tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
                                  CGEventMaskBit(NSEventTypeSystemDefined), on_event, NULL);
     if (event_tap == NULL) {
@@ -512,7 +509,7 @@ static int run_key_listener(void) {
     return 0;
 }
 
-// Visual check of the HUD without key permissions: monivox --hud 40
+// Visual check of the HUD without key permissions: desklevel --hud 40
 static int run_hud_preview(int volume) {
     char name[NAME_SIZE];
     NSString *display = monitor_output_name(name, sizeof(name)) ? @(name) : @"Monitor";
@@ -532,12 +529,12 @@ static int run_hud_preview(int volume) {
 static int run_cli(int argc, char **argv) {
     char name[NAME_SIZE];
     if (!monitor_output_name(name, sizeof(name))) {
-        fprintf(stderr, "monivox: sound output is not a DisplayPort or HDMI monitor\n");
+        fprintf(stderr, "desklevel: sound output is not a DisplayPort or HDMI monitor\n");
         return 1;
     }
     IOAVServiceRef service = find_display(name);
     if (service == NULL) {
-        fprintf(stderr, "monivox: no DDC connection to %s (Apple Silicon only; some built-in HDMI ports block DDC)\n", name);
+        fprintf(stderr, "desklevel: no DDC connection to %s (Apple Silicon only; some built-in HDMI ports block DDC)\n", name);
         return 1;
     }
     int current = 0;
@@ -545,7 +542,7 @@ static int run_cli(int argc, char **argv) {
     int status = read_volume(service, &current, &maximum);
     if (status != 1) {
         const char *reason = status == -1 ? "reports speaker volume as unsupported" : "gave no valid DDC reply; is DDC/CI on in its menu?";
-        fprintf(stderr, "monivox: %s %s\n", name, reason);
+        fprintf(stderr, "desklevel: %s %s\n", name, reason);
         CFRelease(service);
         return status == -1 ? 3 : 2;
     }
@@ -561,7 +558,7 @@ static int run_cli(int argc, char **argv) {
     int ok = set_and_confirm(service, target, &confirmed);
     CFRelease(service);
     if (!ok) {
-        fprintf(stderr, "monivox: wrote %d but %s reads back %d\n", target, name, confirmed);
+        fprintf(stderr, "desklevel: wrote %d but %s reads back %d\n", target, name, confirmed);
         return 4;
     }
     printf("%s volume %d/%d (was %d)\n", name, confirmed, maximum, current);
@@ -570,15 +567,15 @@ static int run_cli(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--keys") == 0) {
-        return run_key_listener();
+        return run_key_listener(argc > 2 && strcmp(argv[2], "--ask") == 0);
     }
     if (argc > 2 && strcmp(argv[1], "--hud") == 0) {
         return run_hud_preview(atoi(argv[2]));
     }
     if (argc > 1 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
-        printf("usage: monivox [VOLUME | +STEP | -STEP]   read or set the sound-output monitor's speaker volume\n"
-               "       monivox --keys                    volume-key listener (installed as a login agent)\n"
-               "       monivox --hud VOLUME              preview the on-screen level\n");
+        printf("usage: desklevel [VOLUME | +STEP | -STEP]   read or set the sound-output monitor's speaker volume\n"
+               "       desklevel --keys [--ask]            volume-key listener (the app starts it)\n"
+               "       desklevel --hud VOLUME              preview the on-screen level\n");
         return 0;
     }
     return run_cli(argc, argv);

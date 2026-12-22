@@ -1,4 +1,4 @@
-// ddc: reads or sets one monitor setting (VCP code) over DDC/CI, or lists what a monitor offers. DDC code shared with ../monivox.m.
+// ddc: reads or sets one monitor setting (VCP code) over DDC/CI, or lists what a monitor offers. DDC code shared with volume-keys.m.
 #import <Foundation/Foundation.h>
 #include <IOKit/IOKitLib.h>
 #include <stdio.h>

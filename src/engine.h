@@ -1,4 +1,4 @@
-// Display Match engine: finds screens, reads the room light, sets brightness and warmth.
+// The engine: finds screens, reads the room light, sets brightness and warmth.
 // Main thread only.
 #import <AppKit/AppKit.h>
 
@@ -77,6 +77,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setAllAutomatically;
 // Docks a screen to the nearest free side of another one, in points with y up. NO when macOS refuses.
 - (BOOL)moveScreen:(CGDirectDisplayID)display by:(NSSize)distance;
+// Reads one setting of a monitor by hex VCP code, or sets it first. Waits for earlier requests. -1 without an answer.
+- (void)monitor:(NSString *)name setting:(NSString *)code to:(nullable NSNumber *)value then:(void (^)(int now, int most))done;
 @end
 
 NS_ASSUME_NONNULL_END
