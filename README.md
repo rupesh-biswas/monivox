@@ -60,7 +60,7 @@ Monitors do not report how bright they really are, so the first match is an esti
   <img src="docs/sound-light.png" width="800" alt="The Sound tab. 1: choose the speakers, monitors included. 2: the volume of a monitor's speakers, sent over the display cable. 3: choose the microphone, set its volume or mute it. 4: the volume keys also work while a monitor plays the sound.">
 </picture>
 
-- **Choose the speakers and the microphone** in the window or in the menu bar. It lists the same devices as macOS, monitors included.
+- **Choose the speakers and the microphone** in the window or in the menu bar, which names the ones in use. Both list the same devices as macOS, monitors included.
 - **Volume for monitor speakers.** macOS greys out the volume while a monitor plays the sound. MoniVox sets the monitor's own speaker volume over the display cable.
 - **Volume Keys for Monitors** makes the volume up, down and mute keys work there too. With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
 - **On-screen level** in the macOS style: a glass capsule with the percentage at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
