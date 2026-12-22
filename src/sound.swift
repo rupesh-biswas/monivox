@@ -120,7 +120,8 @@ struct DevicePicker: View {
         Picker(selection: chosen) {
             ForEach(sound.devices, id: \.deviceID) { device in
                 // For macOS sound to a monitor on USB-C is DisplayPort. The window names the cable the same way everywhere.
-                let connection = screens.first { $0.name == device.name }?.connection ?? device.connection
+                let screen = screens.first { $0.name == device.name && device.connection == "DisplayPort" }
+                let connection = screen?.connection ?? device.connection
                 // No colors: a menu paints them as they are, and gray cannot be read on a dark one.
                 Text("\(device.name), \(connection)")
                     .tag(device.deviceID)

@@ -176,8 +176,10 @@ static NSString *connection_named(UInt32 transport) {
             return;
         }
         self->_switching = 0;
-        if (self.chosen != device) {
-            self->_refused = [NSString stringWithFormat:@"macOS did not switch to %@.", name_of(device) ?: @"this device"];
+        // A device unplugged meanwhile has no name and has left the list too.
+        NSString *name = name_of(device);
+        if (name != nil && self.chosen != device) {
+            self->_refused = [NSString stringWithFormat:@"macOS did not switch to %@.", name];
             NSLog(@"FAILED: %@", self->_refused);
         }
         [self refresh];
