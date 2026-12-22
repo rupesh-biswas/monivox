@@ -13,7 +13,7 @@ ID=io.github.rupesh-biswas.monivox
 OLD_ID=io.github.rupesh-biswas.displaymatch
 DOWNLOAD="https://github.com/rupesh-biswas/$SLUG/releases/latest/download/$SLUG.zip"
 # SHA-1 of the certificate that signs every release. Only GitHub has the key.
-CERTIFICATE=
+CERTIFICATE=48936EC3C69684B2C71BFCB1A93E3CA4B7B0D2F7
 MIN_MACOS=26.0
 MIN_SDK=26
 APP="$HOME/Applications/$NAME.app"
