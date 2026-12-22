@@ -13,6 +13,7 @@ final class Model: ObservableObject {
     let engine = DMEngine.shared
     // Monitors whose settings are unfolded.
     @Published var unfolded: Set<String> = []
+    @Published var moveRefused = false
 
     init() {
         NotificationCenter.default.addObserver(forName: DMEngine.changed, object: nil, queue: nil) { [weak self] _ in
@@ -95,7 +96,28 @@ struct MainView: View {
 
     var body: some View {
         let screens = model.engine.screens
+        let busy = screens.contains(where: \.busy)
         Form {
+            Section {
+                VStack(spacing: 8) {
+                    Button {
+                        model.engine.setAllAutomatically()
+                    } label: {
+                        Label(busy ? "Setting Screens…" : "Auto Set All Screens", systemImage: "wand.and.stars")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.extraLarge)
+                    .disabled(!model.engine.matching || busy)
+                    Text("Finds the best match for this room and undoes changes made by hand.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.vertical, 4)
+            } footer: {
+                Text(model.status)
+            }
             Section {
                 Toggle(isOn: model.auto) {
                     Text("Auto Brightness")
@@ -111,17 +133,15 @@ struct MainView: View {
                     }
                     .disabled(!model.engine.autoOn)
                 }
-            } footer: {
-                Text(model.status)
             }
             Section("Detected Screens") {
                 Arrangement(screens: screens)
                 LabeledContent {
-                    Button("Auto Set All") { model.engine.setAllAutomatically() }
-                        .disabled(!model.engine.matching || screens.contains(where: \.busy))
-                        .help("Detect every screen again, turn on Auto Brightness and undo every change made by hand")
                 } label: {
                     Text(model.summary(screens))
+                    if screens.count > 1 {
+                        Text("Drag a screen to where it stands on your desk.")
+                    }
                 }
             }
             ForEach(screens) { screen in
@@ -138,7 +158,7 @@ struct MainView: View {
                     Button("Open Display Settings…") { NSWorkspace.shared.open(displaySettings) }
                 } label: {
                     Text("More in macOS")
-                    Text("Resolution, refresh rate, color profile and Night Shift.")
+                    Text("Resolution, refresh rate, arrangement, color profile and Night Shift.")
                 }
                 Toggle("Show in menu bar", isOn: $menuBarIcon)
             } footer: {
@@ -175,17 +195,21 @@ struct LightSlider: View {
     }
 }
 
-// The screens as they stand on the desk, each with its current setting.
+// The screens as they stand on the desk, each with its current setting. Dragging one moves it in macOS too.
 struct Arrangement: View {
+    @EnvironmentObject private var model: Model
     let screens: [DMScreen]
+    @GestureState private var dragged: (id: UInt32, by: CGSize)?
 
     var body: some View {
         let desk = screens.map(\.frame).reduce(CGRect.null) { $0.union($1) }
         GeometryReader { space in
-            let scale = min(space.size.width / desk.width, space.size.height / desk.height)
+            // The room around the screens lets one be dragged past the others.
+            let scale = min(space.size.width / desk.width, space.size.height / desk.height) * (screens.count > 1 ? 0.8 : 1)
             let left = (space.size.width - desk.width * scale) / 2
             let top = (space.size.height - desk.height * scale) / 2
             ForEach(screens) { screen in
+                let moving = dragged?.id == screen.id
                 VStack(spacing: 2) {
                     Text(screen.name).font(.caption)
                     Text(screen.setting ?? "-").font(.headline)
@@ -196,12 +220,28 @@ struct Arrangement: View {
                 .padding(4)
                 .frame(width: screen.frame.width * scale - 4, height: screen.frame.height * scale - 4)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.tertiary) }
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(moving ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary)) }
+                .contentShape(Rectangle())
+                .pointerStyle(screens.count > 1 ? .grabIdle : nil)
+                .offset(moving ? dragged!.by : .zero)
+                .gesture(
+                    DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                        .updating($dragged) { drag, state, _ in state = (screen.id, drag.translation) }
+                        .onEnded { drag in
+                            let distance = CGSize(width: drag.translation.width / scale, height: -drag.translation.height / scale)
+                            model.moveRefused = !model.engine.moveScreen(screen.id, by: distance)
+                        },
+                    including: screens.count > 1 ? .all : .none
+                )
                 .position(x: left + (screen.frame.midX - desk.minX) * scale, y: top + (desk.maxY - screen.frame.midY) * scale)
+                .zIndex(moving ? 1 : 0)
             }
         }
-        .frame(height: 104)
+        .frame(height: 140)
         .accessibilityHidden(true)
+        .alert("macOS didn’t move the screen.", isPresented: $model.moveRefused) {} message: {
+            Text("It can refuse while another app is in full screen. Leave full screen there and try again.")
+        }
     }
 }
 
@@ -400,7 +440,7 @@ struct MenuContent: View {
     var body: some View {
         Text("Room Light: \(model.room)")
         Toggle("Auto Brightness", isOn: model.auto)
-        Button("Auto Set All") { model.engine.setAllAutomatically() }
+        Button("Auto Set All Screens") { model.engine.setAllAutomatically() }
             .disabled(!model.engine.matching)
         Divider()
         Button("Open Display Match") {

@@ -376,6 +376,52 @@ static int send_brightness(NSString *name, int percent, int most) {
     return kept == value ? percent : percent_of(kept, most);
 }
 
+// -- Arrangement, in points with y up. Screens must touch and must not overlap.
+
+#define SNAP 60.0
+#define SHARED_EDGE 100.0
+
+// Lines up with a neighbour when close, and always shares enough edge for the pointer to cross.
+static double aligned(double start, double length, double from, double to) {
+    double spots[] = {from, to - length, (from + to - length) / 2};
+    for (int i = 0; i < 3; i++) {
+        if (fabs(start - spots[i]) < SNAP) {
+            return round(spots[i]);
+        }
+    }
+    return round(clamp(start, from - length + SHARED_EDGE, to - SHARED_EDGE));
+}
+
+// The free place beside a neighbour that is nearest to where a screen was dropped.
+static NSRect docked(NSRect dropped, NSArray<NSValue *> *others) {
+    NSRect best = dropped;
+    double nearest = INFINITY;
+    for (NSValue *each in others) {
+        NSRect side = each.rectValue;
+        double x = aligned(NSMinX(dropped), NSWidth(dropped), NSMinX(side), NSMaxX(side));
+        double y = aligned(NSMinY(dropped), NSHeight(dropped), NSMinY(side), NSMaxY(side));
+        NSPoint places[] = {
+            {NSMinX(side) - NSWidth(dropped), y},
+            {NSMaxX(side), y},
+            {x, NSMinY(side) - NSHeight(dropped)},
+            {x, NSMaxY(side)},
+        };
+        for (int i = 0; i < 4; i++) {
+            NSRect place = {places[i], dropped.size};
+            double away = hypot(NSMinX(place) - NSMinX(dropped), NSMinY(place) - NSMinY(dropped));
+            BOOL available = away < nearest;
+            for (NSValue *other in others) {
+                available = available && !NSIntersectsRect(place, other.rectValue);
+            }
+            if (available) {
+                nearest = away;
+                best = place;
+            }
+        }
+    }
+    return best;
+}
+
 // -- Settings a monitor keeps itself, by hex VCP code
 
 // Code, title and named values. Auto Set puts them back in this order, because a mode can move those below it.
@@ -488,6 +534,7 @@ static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSSt
     Readings _readings;
     RoomWatch _watch;
     NSString *_layout;
+    NSArray<NSValue *> *_places;
     // Mac light as last set by this app, and as last seen after somebody else changed it.
     float _macSet;
     float _macMoved;
@@ -503,6 +550,8 @@ static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSSt
     NSMutableSet<NSString *> *_reading;
     // Monitors whose own slider was moved, until they answer.
     NSMutableSet<NSString *> *_byHand;
+    // Monitors whose settings Auto Set is putting back.
+    NSMutableSet<NSString *> *_undoing;
     // By monitor name, then code: values it offers, value and maximum last read back, value still to send.
     NSMutableDictionary<NSString *, NSDictionary<NSString *, NSArray<NSNumber *> *> *> *_offers;
     NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *> *_options;
@@ -550,6 +599,7 @@ static NSString *state_path(void) {
     _highest = [NSMutableDictionary dictionary];
     _reading = [NSMutableSet set];
     _byHand = [NSMutableSet set];
+    _undoing = [NSMutableSet set];
     _offers = [NSMutableDictionary dictionary];
     _options = [NSMutableDictionary dictionary];
     _asked = [NSMutableDictionary dictionary];
@@ -922,13 +972,22 @@ static double with_hand(NSDictionary *entry, double nits) {
     _offers[name] = offers.count > 0 ? offers : nil;
     _options[name] = found;
     NSDictionary *before = [self entryFor:name][@"options"];
-    BOOL all_back = before != nil && _asked[name].count == 0;
+    if (before == nil || _asked[name].count > 0) {
+        [self announce];
+        return;
+    }
+    BOOL all_back = YES;
     for (NSString *code in before) {
         all_back = all_back && [found[code][0] isEqual:before[code]];
     }
+    BOOL undoing = [_undoing containsObject:name];
+    [_undoing removeObject:name];
     if (all_back) {
         [[self entryFor:name] removeObjectForKey:@"options"];
         [self saveSoon];
+    } else if (undoing) {
+        // Putting one setting back can move another, so once more.
+        [self ask:name for:before];
     }
     [self announce];
 }
@@ -951,6 +1010,7 @@ static double with_hand(NSDictionary *entry, double nits) {
             return;
         }
     }
+    [_undoing removeObject:name];
     [self ask:name for:@{code: @(value)}];
     // A mode can bring its own brightness and its own limit.
     NSScreen *screen = [self screenNamed:name];
@@ -966,7 +1026,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     _asked[name] = _asked[name] ?: [NSMutableDictionary dictionary];
     [_asked[name] addEntriesFromDictionary:values];
     [self announce];
-    if (busy || values.count == 0) {
+    if (busy) {
         return;
     }
     dispatch_async(_queue, ^{
@@ -1504,6 +1564,42 @@ static double with_hand(NSDictionary *entry, double nits) {
     [self finishChange:name];
 }
 
+- (BOOL)moveScreen:(CGDirectDisplayID)display by:(NSSize)distance {
+    // The screen with the menu bar comes first. macOS counts from its top left corner, with y down.
+    NSRect main = NSScreen.screens.firstObject.frame;
+    NSMutableArray *others = [NSMutableArray array];
+    NSScreen *moving = nil;
+    for (NSScreen *screen in NSScreen.screens) {
+        if (screen_id(screen) == display) {
+            moving = screen;
+        } else {
+            [others addObject:[NSValue valueWithRect:screen.frame]];
+        }
+    }
+    NSRect target = docked(NSOffsetRect(moving.frame, distance.width, distance.height), others);
+    if (moving == nil || others.count == 0 || NSEqualRects(target, moving.frame)) {
+        return YES;
+    }
+    if (moving == NSScreen.screens.firstObject) {
+        main = target;
+    }
+    CGDisplayConfigRef change = NULL;
+    BOOL ok = CGBeginDisplayConfiguration(&change) == kCGErrorSuccess;
+    for (NSScreen *screen in NSScreen.screens) {
+        NSRect place = screen == moving ? target : screen.frame;
+        int x = (int)lround(NSMinX(place) - NSMinX(main));
+        int y = (int)lround(NSMaxY(main) - NSMaxY(place));
+        ok = ok && CGConfigureDisplayOrigin(change, screen_id(screen), x, y) == kCGErrorSuccess;
+    }
+    if (ok) {
+        ok = CGCompleteDisplayConfiguration(change, kCGConfigurePermanently) == kCGErrorSuccess;
+    } else {
+        CGCancelDisplayConfiguration(change);
+    }
+    NSLog(@"%@%@ to %@", ok ? @"moved " : @"FAILED: cannot move ", moving.localizedName, NSStringFromPoint(target.origin));
+    return ok;
+}
+
 - (void)setTrueTone:(BOOL)on {
     [self entryFor:[self macScreen].localizedName][@"trueTone"] = @(on);
     set_true_tone(on);
@@ -1536,7 +1632,10 @@ static double with_hand(NSDictionary *entry, double nits) {
     [_applied removeObjectForKey:@(screen_id(screen))];
     [_problems removeObjectForKey:name];
     [_limits removeObjectForKey:name];
-    [self ask:name for:entry[@"options"] ?: @{}];
+    if (entry[@"options"] != nil) {
+        [_undoing addObject:name];
+        [self ask:name for:entry[@"options"]];
+    }
     if (is_mac(screen)) {
         [self holdMac:screen];
         [self finishChange:name];
@@ -1562,9 +1661,19 @@ static double with_hand(NSDictionary *entry, double nits) {
     [center addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         (void)note;
         // Also sent for changes that leave the screens as they are, such as a moved Dock.
+        NSArray *places = [NSScreen.screens valueForKey:@"frame"];
         if (![self.layout isEqualToString:self->_layout]) {
             [self findScreensAfter:3];
+        } else if (![places isEqual:self->_places]) {
+            // A moved screen can lose its colors, at once or a moment later.
+            for (NSNumber *seconds in @[@0, @3]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds.intValue * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    [self->_applied removeAllObjects];
+                    [self applyAll];
+                });
+            }
         }
+        self->_places = places;
         [self announce];
     }];
     // macOS drops custom color tables while screens sleep.
@@ -1674,6 +1783,16 @@ static double with_hand(NSDictionary *entry, double nits) {
     CHECK(NSEqualSizes(panel_size(uhd, full_hd, uhd), uhd));
     CHECK(NSEqualSizes(panel_size(none, hd, none), hd) && NSEqualSizes(panel_size(uhd, none, hd), uhd));
     CHECK([named_size(uhd) isEqualToString:@"4K (3840 × 2160)"] && [named_size(NSMakeSize(2160, 3840)) hasPrefix:@"4K"]);
+    // A monitor of 1920 x 1080 with a small one on its left and a laptop on its right, bottoms in line.
+    NSRect big = {{0, 0}, {1920, 1080}}, small = {{-1360, 0}, {1360, 768}}, laptop = {{1920, 0}, {1512, 982}};
+    NSArray *around_small = @[[NSValue valueWithRect:big], [NSValue valueWithRect:laptop]], *around_laptop = @[[NSValue valueWithRect:big], [NSValue valueWithRect:small]];
+    CHECK(NSEqualRects(docked(small, around_small), small));
+    CHECK(NSEqualRects(docked(NSOffsetRect(small, 4900, 30), around_small), NSMakeRect(1920 + 1512, 0, 1360, 768)));
+    CHECK(NSEqualRects(docked(NSOffsetRect(small, 90, 290), around_small), NSMakeRect(-1360, 1080 - 768, 1360, 768)));
+    CHECK(NSEqualRects(docked(NSOffsetRect(small, -500, 120), around_small), NSMakeRect(-1360, 156, 1360, 768)));
+    CHECK(NSEqualRects(docked(NSMakeRect(230, -900, 1512, 982), around_laptop), NSMakeRect(204, -982, 1512, 982)));
+    CHECK(NSEqualRects(docked(NSOffsetRect(small, 0, 3000), around_small), NSMakeRect(-1260, 1080, 1360, 768)));
+    CHECK(!NSIntersectsRect(docked(NSOffsetRect(small, 1700, 100), around_small), big) && !NSIntersectsRect(docked(NSOffsetRect(small, 1700, 100), around_small), laptop));
     CHECK([named_size(uhd8) hasPrefix:@"8K"] && [named_size(retina) hasPrefix:@"5K"] && [named_size(hd) isEqualToString:@"1360 × 768"]);
 #undef CHECK
     printf(failed ? "selfcheck: %d FAILED\n" : "selfcheck ok\n", failed);

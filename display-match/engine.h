@@ -75,6 +75,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setOption:(NSString *)code to:(NSInteger)value forScreen:(NSString *)name;
 - (void)setAutomatically:(NSString *)name;
 - (void)setAllAutomatically;
+// Docks a screen to the nearest free side of another one, in points with y up. NO when macOS refuses.
+- (BOOL)moveScreen:(CGDirectDisplayID)display by:(NSSize)distance;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -3,10 +3,11 @@
 A Mac app that keeps a MacBook screen and its external monitors at the same brightness and warmth, and follows the light in the room. Your eyes no longer readjust each time you look at another screen.
 
 - **Auto Brightness for every screen.** It reads the MacBook's own light sensor and sets all connected screens, whether that is one monitor or three.
+- **One button for all of it.** **Auto Set All Screens** detects every screen again, finds the best match for the light in the room and undoes changes made by hand. Each screen also has its own **Auto Set**.
 - **Few, slow changes.** A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.
 - **It shows what it found.** For each screen: how it is connected, its highest resolution (4K, 5K, 8K and so on) and whether that is in use, how it is controlled, what it was set to and what it was before.
-- **Auto Set** on each screen detects it again and matches it to the others. The sliders change it by hand, and Auto Brightness learns from that.
-- **More options when you want them.** See below. **Auto Set All** is the way back to the recommended match.
+- **Arrange the screens.** Drag a screen in the window to where it stands on your desk. This is the arrangement from Display Settings, so it stays after you quit.
+- **More options when you want them.** The sliders change a screen by hand, and Auto Brightness learns from that. For the rest, see below.
 - **Your settings come back.** Unplug the monitors, and the MacBook returns to its own settings, macOS auto-brightness and True Tone included. Quit, and every connected monitor returns to its earlier brightness too.
 
 ## Install
@@ -21,7 +22,7 @@ cd monivox/display-match
 
 It starts in the background now and at every login. Open the window from Spotlight or from the sun in the menu bar.
 
-Uninstall with `./install.sh uninstall`. If you changed anything under Monitor Settings, click **Auto Set All** first: the monitor keeps those changes otherwise.
+Uninstall with `./install.sh uninstall`. If you changed anything under Monitor Settings, click **Auto Set All Screens** first: the monitor keeps those changes otherwise.
 
 ## Match once by eye
 
@@ -40,7 +41,7 @@ The weakest screen sets the limit: the others never outshine it.
 - **Monitor Settings** offers what the monitor itself lists: picture mode, color, red, green, blue, contrast and sharpness. The app reads each value back, shows what it was before, and matches the brightness again if a picture mode changed it. The monitor stores these itself, so they stay after you quit, until Auto Set puts them back.
 - **Follow light changes** makes Auto Brightness react slowly, normally or quickly.
 - **True Tone** is off while matching, because the other screens cannot follow it. Switch it on if you prefer it to the match.
-- Resolution, refresh rate, color profile and Night Shift stay in macOS. **Open Display Settings** takes you there.
+- Resolution, refresh rate, the main screen, mirroring, color profile and Night Shift stay in macOS. **Open Display Settings** takes you there.
 - The app never changes a monitor's input, power or volume. For volume there is [Monivox](../README.md).
 
 ## A monitor that stops at about 75%
@@ -62,7 +63,7 @@ Raise the brightness once with the monitor's own buttons, choose "Yes", then cli
 ```sh
 ./install.sh build
 APP="build/Display Match.app/Contents/MacOS/DisplayMatch"
-"$APP" selfcheck      # light curve, waiting times and unit conversions
+"$APP" selfcheck      # light curve, waiting times, arranging and unit conversions
 "$APP" light 20       # the running app pretends the room has 20 lux
 "$APP" light off      # back to the real sensor
 ```
