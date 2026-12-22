@@ -234,6 +234,7 @@ struct ScreenSection: View {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .symbolRenderingMode(.multicolor)
             }
+            LabeledContent("Highest resolution", value: screen.highest ?? "-")
             if matching {
                 LabeledContent("Set to", value: setting)
                 LightSlider(title: "Brightness", owner: screen.name, value: brightness, range: min(screen.lowestPercent, screen.percent)...100, percent: screen.percent)

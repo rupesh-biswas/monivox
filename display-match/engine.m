@@ -1,5 +1,6 @@
 #import "engine.h"
 #include <IOKit/IOKitLib.h>
+#include <IOKit/graphics/IOGraphicsTypes.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <objc/message.h>
@@ -237,28 +238,33 @@ static BOOL is_mac(NSScreen *screen) {
     return CGDisplayIsBuiltin(screen_id(screen)) != 0;
 }
 
-static NSString *connection_of(NSScreen *screen) {
-    if (is_mac(screen)) {
-        return @"Built in";
-    }
+// One property that the display driver keeps for a monitor, nil without a match.
+static id driver_value(NSScreen *screen, NSString *key) {
     NSNumber *vendor = @(CGDisplayVendorNumber(screen_id(screen)));
     NSNumber *model = @(CGDisplayModelNumber(screen_id(screen)));
-    NSString *plug = nil;
+    id value = nil;
     io_iterator_t found = MACH_PORT_NULL;
     if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMobileFramebuffer"), &found) != KERN_SUCCESS) {
-        return @"Connection unknown";
+        return nil;
     }
     io_service_t service;
     while ((service = IOIteratorNext(found)) != MACH_PORT_NULL) {
         NSDictionary *attributes = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, CFSTR("DisplayAttributes"), NULL, 0));
-        NSDictionary *transport = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, CFSTR("Transport"), NULL, 0));
         NSDictionary *product = attributes[@"ProductAttributes"];
         if ([product[@"LegacyManufacturerID"] isEqual:vendor] && [product[@"ProductID"] isEqual:model]) {
-            plug = transport[@"Downstream"];
+            value = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, (__bridge CFStringRef)key, NULL, 0));
         }
         IOObjectRelease(service);
     }
     IOObjectRelease(found);
+    return value;
+}
+
+static NSString *connection_of(NSScreen *screen) {
+    if (is_mac(screen)) {
+        return @"Built in";
+    }
+    NSString *plug = driver_value(screen, @"Transport")[@"Downstream"];
     // No Apple silicon Mac has a DisplayPort socket, so DisplayPort always arrives over USB-C.
     if ([plug isEqualToString:@"DP"]) {
         return @"USB-C (DisplayPort)";
@@ -266,12 +272,72 @@ static NSString *connection_of(NSScreen *screen) {
     return plug ?: @"Connection unknown";
 }
 
-static NSString *picture_of(NSScreen *screen) {
+static double longer_side(NSSize size) {
+    return MAX(size.width, size.height);
+}
+
+static NSString *size_text(NSSize size) {
+    return [NSString stringWithFormat:@"%.0f × %.0f", size.width, size.height];
+}
+
+static NSSize mode_size(CGDisplayModeRef mode) {
+    return NSMakeSize(CGDisplayModeGetPixelWidth(mode), CGDisplayModeGetPixelHeight(mode));
+}
+
+static NSSize size_now(NSScreen *screen) {
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(screen_id(screen));
+    NSSize size = mode == NULL ? NSZeroSize : mode_size(mode);
+    CGDisplayModeRelease(mode);
+    return size;
+}
+
+// macOS flags the largest size, even one that an adapter added. The panel's own is listed first, but only up to 4095 pixels.
+static NSSize panel_size(NSSize flagged, NSSize first, NSSize now) {
+    BOOL proven = longer_side(flagged) > 4095 || longer_side(now) >= longer_side(flagged);
+    return first.width > 0 && (flagged.width == 0 || !proven) ? first : flagged;
+}
+
+// The highest resolution a screen has, zero when unknown.
+static NSSize highest_of(NSScreen *screen) {
+    NSSize flagged = NSZeroSize;
+    for (id each in CFBridgingRelease(CGDisplayCopyAllDisplayModes(screen_id(screen), NULL))) {
+        CGDisplayModeRef mode = (__bridge CGDisplayModeRef)each;
+        BOOL native = (CGDisplayModeGetIOFlags(mode) & kDisplayModeNativeFlag) != 0;
+        if (native && longer_side(mode_size(mode)) > longer_side(flagged)) {
+            flagged = mode_size(mode);
+        }
+    }
+    NSDictionary *first = [driver_value(screen, @"PreferredTimingElements") firstObject];
+    double width = [first[@"HorizontalAttributes"][@"Active"] doubleValue];
+    double height = [first[@"VerticalAttributes"][@"Active"] doubleValue];
+    return panel_size(flagged, NSMakeSize(width, height), size_now(screen));
+}
+
+// "4K (3840 × 2160)", with the largest name that fits.
+static NSString *named_size(NSSize size) {
+    double wide = longer_side(size);
+    double high = MIN(size.width, size.height);
+    NSString *name = nil;
+    if (wide >= 7680 && high >= 4320) {
+        name = @"8K";
+    } else if (wide >= 6016 && high >= 3384) {
+        name = @"6K";
+    } else if (wide >= 5120 && high >= 2880) {
+        name = @"5K";
+    } else if (wide >= 3840 && high >= 2160) {
+        name = @"4K";
+    }
+    return name == nil ? size_text(size) : [NSString stringWithFormat:@"%@ (%@)", name, size_text(size)];
+}
+
+static NSString *picture_of(NSScreen *screen, NSSize highest) {
     CGDisplayModeRef mode = CGDisplayCopyDisplayMode(screen_id(screen));
     if (mode == NULL) {
         return @"Resolution unknown";
     }
-    NSString *text = [NSString stringWithFormat:@"%zu × %zu", CGDisplayModeGetPixelWidth(mode), CGDisplayModeGetPixelHeight(mode)];
+    // macOS draws some scaled modes larger than the panel and shrinks them.
+    BOOL shrunk = highest.width > 0 && longer_side(mode_size(mode)) > longer_side(highest);
+    NSString *text = size_text(shrunk ? highest : mode_size(mode));
     double hertz = CGDisplayModeGetRefreshRate(mode);
     CGDisplayModeRelease(mode);
     return hertz > 0 ? [text stringByAppendingFormat:@", %.0f Hz", hertz] : text;
@@ -396,6 +462,7 @@ static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSSt
 @property (readwrite) BOOL adjusted;
 @property (readwrite) NSString *connection;
 @property (readwrite) NSString *picture;
+@property (readwrite, nullable) NSString *highest;
 @property (readwrite, nullable) NSString *setting;
 @property (readwrite, nullable) NSString *before;
 @property (readwrite, nullable) NSString *problem;
@@ -432,6 +499,7 @@ static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSSt
     // By monitor name: highest percent it accepts, known once it refused more.
     NSMutableDictionary<NSString *, NSNumber *> *_limits;
     NSMutableDictionary<NSString *, NSString *> *_connections;
+    NSMutableDictionary<NSString *, NSValue *> *_highest;
     NSMutableSet<NSString *> *_reading;
     // Monitors whose own slider was moved, until they answer.
     NSMutableSet<NSString *> *_byHand;
@@ -479,6 +547,7 @@ static NSString *state_path(void) {
     _problems = [NSMutableDictionary dictionary];
     _limits = [NSMutableDictionary dictionary];
     _connections = [NSMutableDictionary dictionary];
+    _highest = [NSMutableDictionary dictionary];
     _reading = [NSMutableSet set];
     _byHand = [NSMutableSet set];
     _offers = [NSMutableDictionary dictionary];
@@ -649,7 +718,13 @@ static double with_hand(NSDictionary *entry, double nits) {
         view.softwareOnly = [entry[@"kind"] isEqualToString:@"software"];
         _connections[name] = _connections[name] ?: connection_of(screen);
         view.connection = _connections[name];
-        view.picture = picture_of(screen);
+        _highest[name] = _highest[name] ?: [NSValue valueWithSize:highest_of(screen)];
+        NSSize highest = _highest[name].sizeValue;
+        view.picture = picture_of(screen, highest);
+        if (highest.width > 0) {
+            BOOL in_use = longer_side(size_now(screen)) >= longer_side(highest);
+            view.highest = [named_size(highest) stringByAppendingString:in_use ? @", in use" : @", not in use"];
+        }
         view.problem = _problems[name];
         view.warmth = [entry[@"warmth"] integerValue];
         BOOL moved = fabs([entry[@"night"] doubleValue]) > 0.02 || fabs([entry[@"day"] doubleValue]) > 0.02;
@@ -1144,7 +1219,7 @@ static double with_hand(NSDictionary *entry, double nits) {
 - (NSString *)layout {
     NSMutableString *text = [NSMutableString string];
     for (NSScreen *screen in NSScreen.screens) {
-        [text appendFormat:@"%u %@ %@\n", screen_id(screen), screen.localizedName, picture_of(screen)];
+        [text appendFormat:@"%u %@ %@\n", screen_id(screen), screen.localizedName, picture_of(screen, NSZeroSize)];
     }
     return text;
 }
@@ -1169,6 +1244,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     _readings.count = 0;
     _macSet = 0;
     [_connections removeAllObjects];
+    [_highest removeAllObjects];
     [_confirmed removeAllObjects];
     [_problems removeAllObjects];
     [self readRoom];
@@ -1590,6 +1666,15 @@ static double with_hand(NSDictionary *entry, double nits) {
     CHECK([offers[@"10"] isEqual:@[]]);
     CHECK(offers_in(@"no list").count == 0 && offers_in(nil).count == 0);
     CHECK(number_after(@"max=", @"current=30 max=100") == 100 && number_after(@"max=", nil) == -1);
+
+    NSSize none = NSZeroSize, hd = {1360, 768}, full_hd = {1920, 1080}, uhd = {3840, 2160}, retina = {5120, 2880}, uhd8 = {7680, 4320};
+    CHECK(NSEqualSizes(panel_size(uhd, uhd, retina), uhd));
+    CHECK(NSEqualSizes(panel_size(full_hd, hd, hd), hd));
+    CHECK(NSEqualSizes(panel_size(uhd8, uhd, uhd), uhd8));
+    CHECK(NSEqualSizes(panel_size(uhd, full_hd, uhd), uhd));
+    CHECK(NSEqualSizes(panel_size(none, hd, none), hd) && NSEqualSizes(panel_size(uhd, none, hd), uhd));
+    CHECK([named_size(uhd) isEqualToString:@"4K (3840 × 2160)"] && [named_size(NSMakeSize(2160, 3840)) hasPrefix:@"4K"]);
+    CHECK([named_size(uhd8) hasPrefix:@"8K"] && [named_size(retina) hasPrefix:@"5K"] && [named_size(hd) isEqualToString:@"1360 × 768"]);
 #undef CHECK
     printf(failed ? "selfcheck: %d FAILED\n" : "selfcheck ok\n", failed);
     return failed ? 1 : 0;

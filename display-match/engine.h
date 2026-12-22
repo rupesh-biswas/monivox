@@ -30,6 +30,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) BOOL adjusted;
 @property (readonly) NSString *connection;
 @property (readonly) NSString *picture;
+@property (readonly, nullable) NSString *highest;
 @property (readonly, nullable) NSString *setting;
 @property (readonly, nullable) NSString *before;
 @property (readonly, nullable) NSString *problem;

@@ -4,7 +4,7 @@ A Mac app that keeps a MacBook screen and its external monitors at the same brig
 
 - **Auto Brightness for every screen.** It reads the MacBook's own light sensor and sets all connected screens, whether that is one monitor or three.
 - **Few, slow changes.** A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.
-- **It shows what it found.** For each screen: how it is connected, how it is controlled, what it was set to and what it was before.
+- **It shows what it found.** For each screen: how it is connected, its highest resolution (4K, 5K, 8K and so on) and whether that is in use, how it is controlled, what it was set to and what it was before.
 - **Auto Set** on each screen detects it again and matches it to the others. The sliders change it by hand, and Auto Brightness learns from that.
 - **More options when you want them.** See below. **Auto Set All** is the way back to the recommended match.
 - **Your settings come back.** Unplug the monitors, and the MacBook returns to its own settings, macOS auto-brightness and True Tone included. Quit, and every connected monitor returns to its earlier brightness too.
