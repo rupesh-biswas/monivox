@@ -30,6 +30,10 @@ Monivox has to catch the volume keys before macOS does, which macOS only allows 
 
 macOS ties the permission to the app's signature. With the default ad-hoc signature every rebuild is a new app, so `./install.sh` clears the old entry and you turn it on once more. To keep the permission across rebuilds, run `./install.sh make-cert` once: it creates a self-signed "Monivox Local Signing" certificate in your login keychain, and later installs sign with it. `SIGN_IDENTITY` picks any other identity.
 
+## Also here: displaymatch
+
+[`display-match/`](display-match/README.md) is a separate tool that matches brightness and warmth across the MacBook screen and external monitors.
+
 ## Troubleshooting
 
 | Symptom | Fix |

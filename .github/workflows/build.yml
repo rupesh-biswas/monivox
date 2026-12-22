@@ -19,3 +19,5 @@ jobs:
         run: ./install.sh build
       - name: Check help runs
         run: build/Monivox.app/Contents/MacOS/monivox --help
+      - name: Build displaymatch
+        run: display-match/install.sh build
