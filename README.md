@@ -14,7 +14,7 @@ Copy this line, paste it into Terminal and press Return:
 
 Desklevel starts now and at every login. Open it from Spotlight or from the two screens in the menu bar. Run the same line again to update.
 
-- **It needs** a Mac with Apple silicon, macOS 15.6 or later and Apple's Command Line Tools 26 or later. If the tools are missing, a window offers them: click Install, then run the line again.
+- **It needs** a Mac with Apple silicon and macOS 26.2 or later. If Apple's Command Line Tools are missing, a window offers them: click Install, then run the line again.
 - **[The script](install.sh)** downloads this source, builds the app on your Mac and puts it into your home folder. The app never uses the network.
 - **From Monivox or Display Match:** the same line replaces both, keeps your match and leaves the volume keys on. The command `monivox` is now `desklevel`.
 

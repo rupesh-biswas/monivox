@@ -373,23 +373,13 @@ struct ScreenSection: View {
         Binding { screen.trueTone } set: { engine.setTrueTone($0) }
     }
 
-    @ViewBuilder private var warmthSlider: some View {
-        if #available(macOS 26, *) {
-            Slider(value: warmth, in: -15...15, neutralValue: 0) {
-                Text("Warmth")
-            } minimumValueLabel: {
-                Text("Cooler")
-            } maximumValueLabel: {
-                Text("Warmer")
-            }
-        } else {
-            Slider(value: warmth, in: -15...15) {
-                Text("Warmth")
-            } minimumValueLabel: {
-                Text("Cooler")
-            } maximumValueLabel: {
-                Text("Warmer")
-            }
+    private var warmthSlider: some View {
+        Slider(value: warmth, in: -15...15, neutralValue: 0) {
+            Text("Warmth")
+        } minimumValueLabel: {
+            Text("Cooler")
+        } maximumValueLabel: {
+            Text("Warmer")
         }
     }
 }

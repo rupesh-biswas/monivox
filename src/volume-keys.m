@@ -118,26 +118,6 @@ static NSTimeInterval fade_duration(NSTimeInterval normal) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : normal;
 }
 
-// Liquid Glass on macOS 26+, the HUD material before it; both follow Reduce Transparency on their own.
-static NSView *make_background(NSRect frame, NSView **content) {
-    if (@available(macOS 26.0, *)) {
-        NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:frame];
-        glass.cornerRadius = HUD_HEIGHT / 2.0;
-        *content = [[NSView alloc] initWithFrame:frame];
-        glass.contentView = *content;
-        return glass;
-    }
-    NSVisualEffectView *blur = [[NSVisualEffectView alloc] initWithFrame:frame];
-    blur.material = NSVisualEffectMaterialHUDWindow;
-    blur.state = NSVisualEffectStateActive;
-    blur.maskImage = [NSImage imageWithSize:frame.size flipped:NO drawingHandler:^BOOL(NSRect rect) {
-        [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:HUD_HEIGHT / 2.0 yRadius:HUD_HEIGHT / 2.0] fill];
-        return YES;
-    }];
-    *content = blur;
-    return blur;
-}
-
 static void build_hud(void) {
     NSRect frame = NSMakeRect(0, 0, HUD_WIDTH, HUD_HEIGHT);
     NSWindowStyleMask style = NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
@@ -150,8 +130,12 @@ static void build_hud(void) {
     hud_panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary |
                                    NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
 
-    NSView *content = nil;
-    hud_panel.contentView = make_background(frame, &content);
+    // the glass follows Reduce Transparency on its own
+    NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:frame];
+    glass.cornerRadius = HUD_HEIGHT / 2.0;
+    NSView *content = [[NSView alloc] initWithFrame:frame];
+    glass.contentView = content;
+    hud_panel.contentView = glass;
 
     hud_icon = [[NSImageView alloc] initWithFrame:NSMakeRect(20, (HUD_HEIGHT - 30) / 2.0, 30, 30)];
     hud_icon.contentTintColor = NSColor.labelColor;

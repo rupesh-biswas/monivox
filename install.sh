@@ -11,7 +11,8 @@ NAME=Desklevel
 ID=io.github.rupesh-biswas.monivox
 OLD_ID=io.github.rupesh-biswas.displaymatch
 SOURCE="https://github.com/rupesh-biswas/monivox/archive/refs/heads/${BRANCH:-main}.tar.gz"
-MIN_MACOS=15.6
+# From here on macOS offers Command Line Tools with this SDK.
+MIN_MACOS=26.2
 MIN_SDK=26
 APP="$HOME/Applications/$NAME.app"
 AGENTS="$HOME/Library/LaunchAgents"
