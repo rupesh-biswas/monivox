@@ -63,7 +63,7 @@ Monitors do not report how bright they really are, so the first match is an esti
 - **Choose the speakers and the microphone** in the window or in the menu bar. It lists the same devices as macOS, monitors included.
 - **Volume for monitor speakers.** macOS greys out the volume while a monitor plays the sound. Desklevel sets the monitor's own speaker volume over the display cable.
 - **Volume Keys for Monitors** makes the volume up, down and mute keys work there too. With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
-- **On-screen level** in the macOS style: a glass capsule at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
+- **On-screen level** in the macOS style: a glass capsule with the percentage at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
 - **Command line:** `~/.local/bin/desklevel` shows the monitor's volume. Add `40`, `+5` or `-5` to change it.
 
 ### Why Accessibility
