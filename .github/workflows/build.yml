@@ -5,19 +5,84 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build app and icon
-        run: ./install.sh build
-      - name: Check the engine
-        run: build/Desklevel.app/Contents/MacOS/Desklevel selfcheck
-      - name: Check the volume keys helper
-        run: build/Desklevel.app/Contents/MacOS/volume-keys --help
+      - name: Build and sign with a throwaway certificate
+        env:
+          P12_PASSWORD: throwaway
+        run: |
+          dev/certificate.sh "$RUNNER_TEMP/throwaway.p12" > "$RUNNER_TEMP/certificate"
+          dev/release.sh "$RUNNER_TEMP/throwaway.p12"
+      - name: Install, update and remove it like a user
+        run: dev/try.sh "$(cat "$RUNNER_TEMP/certificate")"
+
+  # A merge that keeps the version number releases nothing.
+  version:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="v$(python3 -c 'import plistlib; print(plistlib.load(open("src/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          released="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -qxF "$version" <<< "$released"; then
+            echo "$version is already released."
+          else
+            echo "new=$version" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    if: needs.version.outputs.new != ''
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 15
+    environment: release
+    concurrency: release
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and sign with the release certificate
+        env:
+          P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/release.p12"' EXIT
+          base64 --decode <<< "$P12" > "$RUNNER_TEMP/release.p12"
+          dev/release.sh "$RUNNER_TEMP/release.p12"
+      - name: Install, update and remove it like a user
+        run: dev/try.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" build/*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+      - name: Install the published app with the line from the README
+        run: |
+          /bin/zsh -c "$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/install.sh")"
+          installed="$(plutil -extract CFBundleShortVersionString raw ~/Applications/*.app/Contents/Info.plist)"
+          [ "v$installed" = "$TAG" ]

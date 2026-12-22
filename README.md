@@ -14,8 +14,8 @@ Copy this line, paste it into Terminal and press Return:
 
 Desklevel starts now and at every login. Open it from Spotlight or from the two screens in the menu bar. Run the same line again to update.
 
-- **It needs** a Mac with Apple silicon and macOS 26.2 or later. If Apple's Command Line Tools are missing, a window offers them: click Install, then run the line again.
-- **[The script](install.sh)** downloads this source, builds the app on your Mac and puts it into your home folder. The app never uses the network.
+- **It needs** a Mac with Apple silicon and macOS 26 or later.
+- **[The script](install.sh)** downloads the app that GitHub built from this source, checks its signature and puts it into your home folder. The app itself never uses the network.
 - **From Monivox or Display Match:** the same line replaces both, keeps your match and leaves the volume keys on. The command `monivox` is now `desklevel`.
 
 To remove it, open the lid, connect your monitors and click **Auto Set All Screens**, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness. Your match and the log stay in your Library folder.
@@ -72,7 +72,7 @@ Only the volume keys need a permission. Desklevel has to catch them before macOS
 
 **Switch Volume Keys for Monitors off before you take this permission away.** Developers [report](https://developer.apple.com/forums/thread/844416) that macOS can freeze keyboard and mouse when an app loses it while listening. Desklevel checks every two seconds and then stops listening, but that is not tested against the real freeze.
 
-macOS ties the permission to the app's signature. With the default signature every update is a new app, so the installer clears the old entry and you switch it on once more. To keep the permission across updates, clone this repository and run `./install.sh make-cert` once. It creates a self-signed "Monivox Local Signing" certificate in your login keychain, and later installs sign with it.
+macOS ties the permission to the app's signature. Every release has the same one, so an update keeps the permission. An app you build yourself does not: the installer then clears the old entry, and you switch it on once more.
 
 ## What works with which screen
 
@@ -114,7 +114,7 @@ Raise the brightness once with the monitor's own buttons, choose "Yes", then cli
 
 ## For developers
 
-Swift, Objective-C and Apple's frameworks, no dependencies.
+Swift, Objective-C and Apple's frameworks, no dependencies. Building needs Apple's Command Line Tools for macOS 26 or later.
 
 ```sh
 git clone https://github.com/rupesh-biswas/monivox.git
@@ -133,6 +133,8 @@ $APP light off        # back to the real sensor
 | `ddc.h`, `ddc.m` | Talking to a monitor over DDC/CI; every write is read back before it counts |
 | `volume-keys.m` | The volume keys, the on-screen level and the `desklevel` command |
 | `app.swift`, `window.swift`, `sound.swift` | The window and the menu bar |
+
+**To release,** raise the version in `src/Info.plist` and merge. GitHub [builds and signs the app](.github/workflows/build.yml), installs, updates and removes it on a fresh Mac, then publishes it. The signing key exists only as a secret of this repository.
 
 ## Credits
 

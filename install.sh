@@ -1,81 +1,53 @@
 #!/bin/zsh
-# Desklevel installer. Works on its own, then it downloads the source first, or from a clone:
-#   ./install.sh            build, install to ~/Applications, start now and at every login
+# Desklevel installer. On its own it downloads the signed app, from a clone it builds the app:
+#   ./install.sh            install to ~/Applications, start now and at every login
 #   ./install.sh build      build only (build/Desklevel.app)
 #   ./install.sh uninstall  put brightness and color back, stop and remove
-#   ./install.sh make-cert  create a local signing certificate, so updates keep the Accessibility permission
 set -euo pipefail
 
 NAME=Desklevel
+# The command, the download and the repository.
+SLUG=desklevel
 # The ID of Monivox, which became this app, so macOS sees an update.
 ID=io.github.rupesh-biswas.monivox
 OLD_ID=io.github.rupesh-biswas.displaymatch
-SOURCE="https://github.com/rupesh-biswas/monivox/archive/refs/heads/${BRANCH:-main}.tar.gz"
-# From here on macOS offers Command Line Tools with this SDK.
-MIN_MACOS=26.2
+DOWNLOAD="https://github.com/rupesh-biswas/monivox/releases/latest/download/$SLUG.zip"
+# SHA-1 of the certificate that signs every release. Only GitHub has the key.
+CERTIFICATE=
+MIN_MACOS=26.0
 MIN_SDK=26
 APP="$HOME/Applications/$NAME.app"
 AGENTS="$HOME/Library/LaunchAgents"
 LOG="$HOME/Library/Logs/$NAME.log"
 DATA="$HOME/Library/Application Support/$NAME"
-CLI_LINK="$HOME/.local/bin/desklevel"
-CERT_NAME="Monivox Local Signing"
-KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
+CLI_LINK="$HOME/.local/bin/$SLUG"
 
 fail() {
     print -u2 "$1"
     exit 1
 }
 
-run_from_github() {
-    [[ "$1" == install ]] || fail "To build without installing, clone the repository first."
-    local folder
-    folder="$(mktemp -d)"
-    trap "rm -rf '$folder'" EXIT
+# curl sets no quarantine flag, so macOS does not check the download. This does.
+download_app() {
     echo "Downloading $NAME…"
-    curl -fsSL "$SOURCE" | tar -xz -C "$folder" --strip-components 1
-    "$folder/install.sh" "$1"
+    curl -fsSL "$DOWNLOAD" -o "$1/app.zip" || fail "The download failed. Nothing was changed."
+    ditto -x -k "$1/app.zip" "$1" 2>/dev/null &&
+        codesign --verify --deep --strict -R="identifier \"$ID\" and certificate leaf = H\"$CERTIFICATE\"" "$1/$NAME.app" 2>/dev/null ||
+        fail "The download is damaged or not signed by the maker of $NAME. Nothing was changed."
 }
 
 check_mac() {
     autoload -Uz is-at-least
     [[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" == 1 ]] || fail "$NAME needs a Mac with Apple silicon."
     is-at-least "$MIN_MACOS" "$(sw_vers -productVersion)" || fail "$NAME needs macOS $MIN_MACOS or later."
+}
+
+check_build_tools() {
     if ! xcode-select -p >/dev/null 2>&1; then
         xcode-select --install >/dev/null 2>&1 || true
-        fail "$NAME is built on your Mac with Apple's Command Line Tools. Click Install in the window that opened, then run this again."
+        fail "Building needs Apple's Command Line Tools. Click Install in the window that opened, then run this again."
     fi
     is-at-least "$MIN_SDK" "$(xcrun --show-sdk-version)" || fail "Update the Command Line Tools in System Settings > General > Software Update, then run this again."
-}
-
-default_identity() {
-    if security find-certificate -c "$CERT_NAME" "$KEYCHAIN" >/dev/null 2>&1; then
-        printf "%s\n" "$CERT_NAME"
-    else
-        printf "%s\n" "-"
-    fi
-}
-
-# Self-signed, code signing only, valid 10 years, kept in the login keychain; codesign alone may use the key.
-make_cert() {
-    if security find-certificate -c "$CERT_NAME" "$KEYCHAIN" >/dev/null 2>&1; then
-        echo "\"$CERT_NAME\" already exists."
-        return
-    fi
-    local work
-    work="$(mktemp -d)"
-    # double quotes expand $work now; the trap runs after this function's locals are gone
-    trap "rm -rf '$work'" EXIT
-    local pass
-    pass="$(/usr/bin/openssl rand -hex 16)"
-    /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$CERT_NAME" \
-        -addext "basicConstraints=critical,CA:false" \
-        -addext "keyUsage=critical,digitalSignature" \
-        -addext "extendedKeyUsage=critical,codeSigning" \
-        -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
-    /usr/bin/openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -out "$work/id.p12" -passout "pass:$pass"
-    security import "$work/id.p12" -k "$KEYCHAIN" -P "$pass" -T /usr/bin/codesign >/dev/null
-    echo "Created \"$CERT_NAME\" in the login keychain. Run ./install.sh to sign with it."
 }
 
 # The designated requirement is what macOS ties the permission to; empty when nothing is installed.
@@ -108,7 +80,7 @@ build() {
     done
     iconutil -c icns build/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 
-    local identity="${SIGN_IDENTITY:-$(default_identity)}"
+    local identity="${SIGN_IDENTITY:--}"
     codesign --force --sign "$identity" "$tools/ddc" "$tools/volume-keys"
     codesign --force --sign "$identity" --identifier "$ID" "$app"
     codesign --verify --strict "$app"
@@ -149,15 +121,15 @@ remove_old_apps() {
     fi
 }
 
+# usage: install_app <new app>
 install_app() {
-    build
     mkdir -p "$HOME/Applications" "$AGENTS"
     [[ -w "$HOME/Applications" && -w "$AGENTS" ]] || fail "Cannot write to $HOME/Applications or $AGENTS. Nothing was changed."
     # macOS ties the permission to the signature. A new signature needs the switch turned on once more.
     local before="$HOME/Applications/Monivox.app"
     [[ -d "$APP" ]] && before="$APP"
     local new_signature=""
-    if [[ -d "$before" && "$(designated_requirement "$before")" != "$(designated_requirement "build/$NAME.app")" ]]; then
+    if [[ -d "$before" && "$(designated_requirement "$before")" != "$(designated_requirement "$1")" ]]; then
         new_signature=1
     fi
     if [[ -d "$HOME/Applications/Monivox.app" ]]; then
@@ -171,7 +143,7 @@ install_app() {
     remove_old_apps
     rm -rf "$APP"
     # Moved, not copied, so Spotlight shows one app.
-    mv "build/$NAME.app" "$APP"
+    mv "$1" "$APP"
     cat > "$AGENTS/$ID.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -206,28 +178,26 @@ uninstall_app() {
 }
 
 main() {
-    # As one line from the web there is no file, and sources in the current folder are not ours.
-    local folder=""
-    if [[ -f "$ZSH_ARGZERO" && "${ZSH_ARGZERO:t}" == install.sh ]]; then
-        folder="${ZSH_ARGZERO:A:h}"
-    fi
     local task="${1:-install}"
     case "$task" in
         install|build) check_mac ;;
         uninstall) uninstall_app; return ;;
-        make-cert) make_cert; return ;;
-        *) fail "usage: ./install.sh [install|build|uninstall|make-cert]" ;;
+        *) fail "usage: ./install.sh [install|build|uninstall]" ;;
     esac
-    if [[ ! -f "$folder/src/engine.m" ]]; then
-        run_from_github "$task"
+    # As one line from the web there is no file, and sources in the current folder are not ours.
+    local folder="${ZSH_ARGZERO:A:h}"
+    if [[ "${ZSH_ARGZERO:t}" == install.sh && -f "$folder/src/engine.m" ]]; then
+        cd "$folder"
+        check_build_tools
+        build
+        [[ "$task" == build ]] || install_app "build/$NAME.app"
         return
     fi
-    cd "$folder"
-    if [[ "$task" == build ]]; then
-        build
-    else
-        install_app
-    fi
+    [[ "$task" == install ]] || fail "To build without installing, clone the repository first."
+    folder="$(mktemp -d)"
+    trap "rm -rf '$folder'" EXIT
+    download_app "$folder"
+    install_app "$folder/$NAME.app"
 }
 
 main "$@"
