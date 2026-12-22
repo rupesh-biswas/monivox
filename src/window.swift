@@ -21,12 +21,20 @@ final class Model: ObservableObject {
     @Published var unfolded: Set<String> = []
     @Published var moveRefused = false
 
-    // The menu must always be ready to open.
+    // The menu must always be ready to open. While it is open nothing may change in it, or macOS shuts its submenus.
     init(forWindow: Bool = false) {
-        for change in [DMEngine.changed, NSWindow.didChangeOcclusionStateNotification] {
+        var menuOpen = false
+        for change in [DMEngine.changed, NSWindow.didChangeOcclusionStateNotification,
+                       NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification] {
             NotificationCenter.default.addObserver(forName: change, object: nil, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    if !forWindow || windowSeen {
+                    if change == NSMenu.didBeginTrackingNotification {
+                        menuOpen = true
+                    }
+                    if change == NSMenu.didEndTrackingNotification {
+                        menuOpen = false
+                    }
+                    if !menuOpen && (!forWindow || windowSeen) {
                         self?.objectWillChange.send()
                     }
                 }
