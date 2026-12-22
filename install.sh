@@ -74,12 +74,7 @@ build() {
         -framework AppKit -framework CoreAudio -framework IOKit -o "$tools/$NAME"
 
     clang $warnings src/mkicon.m -framework AppKit -o build/mkicon
-    build/mkicon build/icon1024.png
-    local px
-    for px in 16 32 128 256 512; do
-        sips -z $px $px build/icon1024.png --out "build/AppIcon.iconset/icon_${px}x${px}.png" >/dev/null
-        sips -z $((px * 2)) $((px * 2)) build/icon1024.png --out "build/AppIcon.iconset/icon_${px}x${px}@2x.png" >/dev/null
-    done
+    build/mkicon build/AppIcon.iconset
     iconutil -c icns build/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 
     local identity="${SIGN_IDENTITY:--}"

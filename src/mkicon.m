@@ -1,51 +1,63 @@
-// Draws the app icon to a 1024px PNG: two screens filled to the same level, by one wave.
-// Usage: mkicon out.png   (install.sh turns it into AppIcon.icns)
+// Draws the app icon: a monitor in the place of the loudspeaker in the volume symbol.
+// Usage: mkicon AppIcon.iconset   (install.sh turns the folder into AppIcon.icns)
 #import <AppKit/AppKit.h>
 
 static NSColor *rgb(CGFloat red, CGFloat green, CGFloat blue) {
     return [NSColor colorWithSRGBRed:red green:green blue:blue alpha:1];
 }
 
-int main(int argc, char **argv) {
-    if (argc < 2) {
-        fprintf(stderr, "usage: mkicon out.png\n");
-        return 1;
+static NSBezierPath *rounded(CGFloat x, CGFloat y, CGFloat width, CGFloat height, CGFloat radius) {
+    return [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, y, width, height) xRadius:radius yRadius:radius];
+}
+
+static void fade(NSBezierPath *shape, NSColor *top, NSColor *bottom) {
+    [[[NSGradient alloc] initWithStartingColor:top endingColor:bottom] drawInBezierPath:shape angle:-90];
+}
+
+// On a canvas of 1024 x 1024.
+static void draw_icon(void) {
+    // Apple's icon grid. macOS cuts the corners to its own shape and adds a glass edge.
+    fade(rounded(100, 100, 824, 824, 185), rgb(0.36, 0.43, 0.95), rgb(0.11, 0.13, 0.41));
+
+    [rgb(0.73, 0.77, 1.00) setFill];
+    [[NSBezierPath bezierPathWithRect:NSMakeRect(370, 332, 80, 80)] fill];
+    [rounded(312, 308, 196, 40, 20) fill];
+    [rgb(1, 1, 1) set];
+    [rounded(184, 398, 452, 336, 70) fill];
+    fade(rounded(228, 442, 364, 248, 46), rgb(1.00, 0.75, 0.23), rgb(0.95, 0.29, 0.36));
+
+    for (NSNumber *radius in @[@142, @240]) {
+        NSBezierPath *wave = [NSBezierPath bezierPath];
+        [wave appendBezierPathWithArcWithCenter:NSMakePoint(582, 566) radius:radius.doubleValue startAngle:-42 endAngle:42];
+        wave.lineWidth = 52;
+        wave.lineCapStyle = NSLineCapStyleRound;
+        [wave stroke];
     }
-    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:1024 pixelsHigh:1024
+}
+
+static BOOL write_icon(NSString *path, int pixels) {
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:pixels pixelsHigh:pixels
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     [NSGraphicsContext saveGraphicsState];
     NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
-
-    // Apple icon grid: 824px rounded square centred in 1024.
-    NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(100, 100, 824, 824) xRadius:185 yRadius:185];
-    NSGradient *dusk = [[NSGradient alloc] initWithStartingColor:rgb(0.29, 0.36, 0.78) endingColor:rgb(0.09, 0.11, 0.30)];
-    [dusk drawInBezierPath:tile angle:-90];
-
-    NSBezierPath *stands = [NSBezierPath bezierPath];
-    NSBezierPath *panels = [NSBezierPath bezierPath];
-    for (NSNumber *left in @[@178, @530]) {
-        CGFloat x = left.doubleValue;
-        [stands appendBezierPathWithRect:NSMakeRect(x + 130, 366, 56, 80)];
-        [stands appendBezierPathWithRoundedRect:NSMakeRect(x + 78, 340, 160, 32) xRadius:16 yRadius:16];
-        [panels appendBezierPathWithRoundedRect:NSMakeRect(x, 430, 316, 254) xRadius:40 yRadius:40];
-    }
-    [rgb(0.72, 0.77, 0.95) setFill];
-    [stands fill];
-    [rgb(0.96, 0.97, 1.00) setFill];
-    [panels fill];
-
-    [panels addClip];
-    NSBezierPath *wave = [NSBezierPath bezierPath];
-    [wave moveToPoint:NSMakePoint(178, 430)];
-    for (CGFloat x = 178; x <= 846; x += 4) {
-        [wave lineToPoint:NSMakePoint(x, 556 + 40 * sin((x - 178) / 668 * 4 * M_PI))];
-    }
-    [wave lineToPoint:NSMakePoint(846, 430)];
-    [wave closePath];
-    NSGradient *glow = [[NSGradient alloc] initWithStartingColor:rgb(1.00, 0.74, 0.30) endingColor:rgb(0.97, 0.45, 0.33)];
-    [glow drawInBezierPath:wave angle:-90];
-
+    CGContextScaleCTM(NSGraphicsContext.currentContext.CGContext, pixels / 1024.0, pixels / 1024.0);
+    draw_icon();
     [NSGraphicsContext restoreGraphicsState];
-    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    return [png writeToFile:@(argv[1]) atomically:YES] ? 0 : 1;
+    return [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        fprintf(stderr, "usage: mkicon AppIcon.iconset\n");
+        return 1;
+    }
+    BOOL ok = YES;
+    // No pictures of 16 and 32 pixels: macOS puts those on a gray plate, but shrinks the larger ones itself.
+    for (NSNumber *size in @[@32, @128, @256, @512]) {
+        for (int scale = size.intValue == 32 ? 2 : 1; scale <= 2; scale++) {
+            NSString *name = [NSString stringWithFormat:@"%s/icon_%@x%@%@.png", argv[1], size, size, scale == 2 ? @"@2x" : @""];
+            ok = write_icon(name, size.intValue * scale) && ok;
+        }
+    }
+    return ok ? 0 : 1;
 }
