@@ -2,7 +2,7 @@
 
 **External monitor and volume control for Mac.**
 
-It keeps a MacBook and its monitors at the same brightness and warmth, and follows the light in the room. Your eyes no longer readjust each time you look at another screen. It also chooses the speakers and the microphone, and gives monitor speakers the volume control that macOS leaves out.
+It keeps a MacBook and its monitors equally bright, and follows the light in the room. Your eyes no longer readjust each time you look at another screen. It also chooses the speakers and the microphone, and gives monitor speakers the volume control that macOS leaves out.
 
 ## Install
 
@@ -62,7 +62,7 @@ Monitors do not report how bright they really are, so the first match is an esti
 
 - **Choose the speakers and the microphone** in the window or in the menu bar, which names the ones in use. Both list the same devices as macOS, monitors included.
 - **Volume for monitor speakers.** macOS greys out the volume while a monitor plays the sound. MoniVox sets the monitor's own speaker volume over the display cable.
-- **Volume Keys for Monitors** makes the volume up, down and mute keys work there too. With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
+- **Volume keys.** Switch on **Volume Keys for Monitors**, and volume up, down and mute work there too. With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
 - **On-screen level** in the macOS style: a glass capsule with the percentage at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
 - **Command line:** `~/.local/bin/monivox` shows the monitor's volume. Add `40`, `+5` or `-5` to change it.
 

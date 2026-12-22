@@ -24,7 +24,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "MoniVox",
-  "description": "External monitor and volume control for Mac. Keeps a MacBook and its monitors at the same brightness and warmth, follows the light in the room, and makes the volume keys work with monitor speakers.",
+  "description": "External monitor and volume control for Mac. Keeps a MacBook and its monitors equally bright, follows the light in the room, and makes the volume keys work with monitor speakers.",
   "url": "https://rupesh-biswas.github.io/monivox/",
   "image": "https://rupesh-biswas.github.io/monivox/icon.png",
   "screenshot": "https://rupesh-biswas.github.io/monivox/screens-light.png",
@@ -58,7 +58,7 @@
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--page); color: var(--ink); font-size: 1.0625rem; }
+body { margin: 0; background: var(--page); color: var(--ink); font-size: 1.0625rem; overflow-wrap: break-word; }
 h1, h2, h3, .brand { font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; letter-spacing: -.015em; text-wrap: balance; }
 h1 { margin: 0; font-size: clamp(2.25rem, 1.35rem + 3.6vw, 4rem); line-height: 1.04; font-weight: 750; }
 h2 { margin: 0 0 1rem; font-size: clamp(1.7rem, 1.3rem + 1.6vw, 2.5rem); line-height: 1.12; font-weight: 700; }
@@ -66,21 +66,21 @@ h3 { margin: 0 0 .35rem; font-size: 1.1875rem; line-height: 1.3; font-weight: 65
 p, li { text-wrap: pretty; }
 p { margin: 0 0 1rem; }
 a { color: var(--link); text-underline-offset: .18em; }
-:focus-visible { outline: 3px solid var(--focus, var(--link)); outline-offset: 3px; border-radius: 4px; }
+:focus-visible { outline: 3px solid; outline-color: var(--focus, var(--link)); outline-offset: 3px; border-radius: 4px; }
 code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .92em; overflow-wrap: anywhere; }
 .wide { width: min(76rem, 100% - 2.5rem); margin-inline: auto; }
-.skip { position: absolute; inset: .5rem auto auto .5rem; padding: .5rem 1rem; background: var(--plate); color: #fff; border-radius: .5rem; translate: 0 -200%; z-index: 1; }
-.skip:focus { translate: none; }
+.skip { position: absolute; inset: .5rem auto auto .5rem; padding: .5rem 1rem; background: var(--plate); color: #fff; border-radius: .5rem; transform: translateY(-200%); z-index: 1; }
+.skip:focus { transform: none; }
 
 /* The wall takes the light of the room, and so do the words on it. */
-.top, .hero { background: var(--wall); color: var(--on-wall); --focus: var(--on-wall); transition: background .35s, color .35s; }
+.top, .hero { background: var(--wall); color: var(--on-wall); --focus: var(--on-wall); transition: background .35s, color 0s .1s; }
 .top a { color: inherit; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 2rem; padding-block: 1.1rem; }
 .brand { display: flex; align-items: center; gap: .6rem; font-size: 1.375rem; font-weight: 700; text-decoration: none; }
 .bar ul { display: flex; flex-wrap: wrap; gap: 0 1.5rem; margin: 0; padding: 0; list-style: none; }
 .bar nav a { display: block; padding-block: .4rem; text-decoration: none; }
 .bar nav a:hover { text-decoration: underline; }
-.hero { margin-top: -1px; overflow: clip; }
+.hero { margin-top: -1px; overflow: hidden; overflow: clip; }
 .hero .wide { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 1rem 3.5rem; padding-block: 2.5rem 0; }
 /* In front of the lamp's glow. */
 .pitch { position: relative; padding-block: 1.5rem 3.5rem; }
@@ -103,13 +103,13 @@ button[data-copied] + .tip, button[data-failed] + .tip { opacity: 1; }
 .scene .sheet { transition: fill .25s; }
 .scene .light { fill: url(#shine); opacity: var(--glow); }
 .scene .halo { fill: url(#halo); opacity: var(--glare); transition: opacity .25s; }
-.scene .shade { fill: color-mix(in oklab, #5b4a63, var(--lamp) calc(var(--glow) * 160%)); }
+.scene .shade { fill: color-mix(in oklab, #5b4a63, var(--lamp) min(100%, var(--glow) * 160%)); }
 .scene .case { fill: #090c26; stroke: #ffffff24; stroke-width: 1.5; }
 .scene .words { stroke: #3a4170; stroke-width: 5; stroke-linecap: round; opacity: .5; }
 .plate { position: relative; margin-bottom: 2.5rem; padding: 1rem 1.25rem 1.1rem; background: var(--plate); color: #fff; border-radius: .9rem; --focus: #fff; visibility: hidden; }
 .js .plate { visibility: visible; }
 /* The desk, out of the picture to the right. */
-.plate::before { content: ""; position: absolute; inset: -.75rem -100vw auto -1.5rem; border-radius: .4rem; height: .75rem; background: color-mix(in oklab, var(--wall), #0b0e2a 45%); }
+.plate::before { content: ""; visibility: visible; position: absolute; inset: -.75rem -100vw auto -1.5rem; border-radius: .4rem; height: .75rem; background: color-mix(in oklab, var(--wall), #0b0e2a 45%); }
 .dimmer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1.5rem; font-variant-numeric: tabular-nums; }
 .dimmer label { font-weight: 650; }
 .result { margin: .1rem 0 0; font-variant-numeric: tabular-nums; }
@@ -118,11 +118,11 @@ input[type="range"]::-webkit-slider-runnable-track { height: .5rem; border-radiu
 input[type="range"]::-moz-range-track { height: .5rem; border-radius: 1rem; background: linear-gradient(to right, #5d68c9, var(--lamp) 55%, #fff3d9); }
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 1.75rem; height: 1.75rem; margin-top: -.625rem; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px #0009; }
 input[type="range"]::-moz-range-thumb { width: 1.75rem; height: 1.75rem; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px #0009; }
-.auto { display: flex; align-items: center; gap: .6rem; cursor: pointer; }
-.auto input { appearance: none; flex: none; width: 2.75rem; height: 1.625rem; margin: 0; padding: 2px; border: 2px solid #aab2dd; border-radius: 1rem; background: none; cursor: pointer; transition: background .2s, border-color .2s; }
-.auto input::before { content: ""; display: block; width: 1.125rem; height: 1.125rem; border-radius: 50%; background: #aab2dd; transition: translate .2s, background .2s; }
-.auto input:checked { background: var(--lamp); border-color: var(--lamp); }
-.auto input:checked::before { translate: 1.125rem; background: #1a1f47; }
+.switch { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; cursor: pointer; }
+.switch input { appearance: none; flex: none; width: 2.75rem; height: 1.625rem; margin: 0; padding: 2px; border: 2px solid #aab2dd; border-radius: 1rem; background: none; cursor: pointer; transition: background .2s, border-color .2s; }
+.switch input::before { content: ""; display: block; width: 1.125rem; height: 1.125rem; border-radius: 50%; background: #aab2dd; transition: translate .2s, background .2s; }
+.switch input:checked { background: var(--lamp); border-color: var(--lamp); }
+.switch input:checked::before { translate: 1.125rem; background: #1a1f47; }
 
 .part { padding-block: clamp(3.5rem, 2rem + 5vw, 6rem) 0; }
 .part.wide { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 1.5rem 3.5rem; align-items: start; }
@@ -132,10 +132,12 @@ input[type="range"]::-moz-range-thumb { width: 1.75rem; height: 1.75rem; border:
 .marks li { counter-increment: mark; position: relative; margin-bottom: 1rem; padding-inline-start: 2.6rem; }
 .marks li::before { content: counter(mark); position: absolute; inset: .02em auto auto 0; width: 1.75rem; line-height: 1.75rem; border-radius: 50%; background: #c2510a; color: #fff; text-align: center; font-weight: 700; font-size: .9375rem; }
 .quiet { color: var(--quiet); }
+.whole { white-space: nowrap; }
 .part p { max-width: 62ch; }
-table { width: 100%; border-collapse: collapse; margin-block: 1.5rem; }
-caption { text-align: start; color: var(--quiet); padding-bottom: .5rem; }
+.sideways { overflow-x: auto; margin-block: 1.5rem; }
+table { width: 100%; border-collapse: collapse; }
 th, td { padding: .7rem 1.25rem .7rem 0; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+:is(th, td):last-child { padding-inline-end: 0; }
 thead th { font-weight: 650; }
 tbody th { font-weight: 650; }
 .questions { columns: 24rem 2; column-gap: 3.5rem; margin-top: 1.75rem; }
@@ -164,13 +166,15 @@ footer p { margin: 0 0 .5rem; }
 @media (forced-colors: active) {
   .copy button, .line, .plate, .tip { border: 1px solid ButtonText; }
   input[type="range"] { appearance: auto; }
-  .auto input { appearance: auto; }
-  .auto input::before { content: none; }
+  .switch input { appearance: auto; }
+  .switch input::before { content: none; }
 }
 </style>
+<noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
-<script>document.documentElement.classList.add('js');</script>
+<!-- Without color-mix() the room stays as the style sheet draws it, and its slider stays hidden. -->
+<script>if (CSS.supports('color', 'color-mix(in oklab, red, red 50%)')) document.documentElement.classList.add('js');</script>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="bar wide">
@@ -189,11 +193,11 @@ footer p { margin: 0 0 .5rem; }
   <div class="wide">
     <div class="pitch">
       <h1>External monitor and volume control for Mac</h1>
-      <p class="lead">Dim the lamp, and every screen follows. MoniVox keeps a MacBook and its monitors at the same brightness and warmth, so your eyes no longer readjust each time you look at another screen. It also makes the volume keys work with monitor speakers.</p>
-      <p class="paste" id="paste">Paste this line into Terminal and press Return:</p>
+      <p class="lead">Dim the lamp, and every screen follows. MoniVox keeps a MacBook and its monitors equally bright, so your eyes no longer readjust each time you look at another screen. It also makes the volume keys work with monitor speakers.</p>
+      <p class="paste">Paste this line into Terminal and press Return:</p>
       <div class="line">
         <code id="line">/bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)"</code>
-        <span class="copy"><button type="button" command="--copy" commandfor="line" aria-describedby="paste">Copy</button><span class="tip" role="status"></span></span>
+        <span class="copy"><button type="button" command="--copy" commandfor="line" aria-label="Copy the install line">Copy</button><span class="tip" role="status"></span></span>
       </div>
       <p class="needs">Free and open source, for Macs with Apple silicon and macOS 26 or later. <a href="#install">What the line does</a></p>
     </div>
@@ -221,7 +225,7 @@ footer p { margin: 0 0 .5rem; }
       <div class="plate">
         <div class="dimmer">
           <span><label for="light">Room Light</label> <span id="lux">Dim, 20 lux</span></span>
-          <label class="auto">Auto Brightness <input type="checkbox" role="switch" id="auto" aria-describedby="result" checked></label>
+          <label class="switch">MoniVox <input type="checkbox" role="switch" id="app" aria-describedby="result" checked></label>
         </div>
         <input type="range" id="light" min="0" max="100" value="33">
         <p class="result" id="result">All three screens are equally bright: 63 nits.</p>
@@ -233,7 +237,7 @@ footer p { margin: 0 0 .5rem; }
 <!-- Here, so the room has its light before the first paint. -->
 <script>
 const byId = id => document.getElementById(id);
-const light = byId('light'), auto = byId('auto'), room = document.documentElement.style;
+const light = byId('light'), app = byId('app'), room = document.documentElement.style;
 
 // The app's own curve: 50 nits up to 10 lux, 140 nits at 250 lux.
 const nitsForRoom = lux => 50 * (140 / 50) ** Math.max(0, Math.log(lux / 10) / Math.log(25));
@@ -252,17 +256,18 @@ const wallAt = value => {
 const paper = (nits, tint = '#fffaf1') => `color-mix(in oklab, #55526f, ${tint} ${Math.min(100, 54 + 46 * (nits - 50) / 60)}%)`;
 
 function show() {
+  if (!document.documentElement.classList.contains('js')) return;
   const value = +light.value, lux = luxAt(value), nits = Math.round(nitsForRoom(lux));
   const said = `${word(lux)}, ${Math.round(lux)} lux`;
   room.setProperty('--wall', wallAt(value));
   room.setProperty('--on-wall', value < 53 ? '#fff' : '#14183f');
   room.setProperty('--glow', .15 + value / 110);
   room.setProperty('--mac', paper(nits));
-  room.setProperty('--big', auto.checked ? paper(nits) : paper(MONITORS_ALONE, '#eef4ff'));
-  room.setProperty('--small', auto.checked ? paper(nits) : paper(MONITORS_ALONE, '#fff0cf'));
-  room.setProperty('--glare', auto.checked ? 0 : Math.max(0, 1 - nits / 170));
+  room.setProperty('--big', app.checked ? paper(nits) : paper(MONITORS_ALONE, '#eef4ff'));
+  room.setProperty('--small', app.checked ? paper(nits) : paper(MONITORS_ALONE, '#fff0cf'));
+  room.setProperty('--glare', app.checked ? 0 : Math.max(0, 1 - nits / 170));
   byId('lux').textContent = said;
-  byId('result').textContent = auto.checked ? `All three screens are equally bright: ${nits} nits.` : `The MacBook is at ${nits} nits, the monitors stay at ${MONITORS_ALONE}.`;
+  byId('result').textContent = app.checked ? `All three screens are equally bright: ${nits} nits.` : `Without MoniVox the MacBook is at ${nits} nits, and the monitors stay at ${MONITORS_ALONE}.`;
   light.setAttribute('aria-valuetext', `${said}. ${byId('result').textContent}`);
 }
 
@@ -271,7 +276,9 @@ let evening = 0;
 const stop = () => cancelAnimationFrame(evening);
 light.addEventListener('input', () => { stop(); show(); });
 light.addEventListener('pointerdown', stop);
-auto.addEventListener('change', show);
+app.addEventListener('change', show);
+// A browser may put slider and switch back after the script has run.
+addEventListener('pageshow', show);
 if (matchMedia('(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light)').matches) {
   const from = 90, to = +light.value;
   let begin;
@@ -320,13 +327,13 @@ if ('CommandEvent' in window) {
 <section class="part wide">
   <div>
     <h2>Auto Brightness for every screen</h2>
-    <p>MoniVox reads the MacBook's own light sensor and gives external monitors the same brightness and warmth, whether you have one or three.</p>
+    <p>MoniVox reads the MacBook's own light sensor and keeps external monitors as bright as the MacBook, whether you have one or three.</p>
     <ol class="marks" role="list">
       <li><strong>Auto Set All Screens</strong> finds the best match for the light in the room and undoes changes made by hand.</li>
-      <li><strong>Auto Brightness</strong> follows the room with few, slow changes. A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, then all screens fade together.</li>
+      <li><strong>Auto Brightness</strong> follows the room with few, slow changes. A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.</li>
       <li><strong>The map</strong> shows the screens it found. Drag one to where it stands on your desk.</li>
     </ol>
-    <p class="quiet">Unplug the monitors, and the MacBook returns to its own settings. Quit, and every connected monitor returns to its earlier brightness too.</p>
+    <p class="quiet">Unplug the monitors, and the MacBook returns to its own settings. Quit with the lid open, and every connected monitor returns to its earlier brightness too.</p>
   </div>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screens-dark.png">
@@ -337,7 +344,7 @@ if ('CommandEvent' in window) {
 <section class="part wide">
   <div>
     <h2>Your monitor's settings, without its buttons</h2>
-    <p>Move Brightness, and Auto Brightness learns it for this light. Warmth stays where you put it, day and night.</p>
+    <p>Monitors do not report how bright they really are, so the first match is an estimate. Click <strong>Show Test Cards</strong>, then move Brightness and Warmth until all screens look alike. Auto Brightness learns the brightness for this light. Warmth stays where you put it.</p>
     <ol class="marks" role="list">
       <li><strong>The connection,</strong> and whether the backlight can be controlled.</li>
       <li><strong>The highest resolution,</strong> such as 4K, 5K or 8K, with the brightness MoniVox set and the one before.</li>
@@ -358,7 +365,7 @@ if ('CommandEvent' in window) {
       <li><strong>Choose the speakers,</strong> monitors included.</li>
       <li><strong>Set the volume</strong> of the monitor's speakers.</li>
       <li><strong>Choose the microphone,</strong> set its volume or mute it.</li>
-      <li><strong>Use the keyboard.</strong> Volume up, down and mute work too, and the screen shows the level with its percentage.</li>
+      <li><strong>Switch on Volume Keys for Monitors</strong> and allow MoniVox in Accessibility settings. Then volume up, down and mute work too, and the screen shows the level with its percentage.</li>
     </ol>
     <p class="quiet">The menu bar names the speakers and the microphone in use, and switches them.</p>
   </div>
@@ -370,9 +377,10 @@ if ('CommandEvent' in window) {
 
 <section class="part">
   <div class="wide">
-    <h2>Which screens it can control</h2>
-    <p>Warmth works on every screen. Backlight and volume need DDC/CI, the way a computer talks to a monitor over the display cable. Most monitors have a switch for it in their own menu.</p>
-    <table>
+    <h2 id="screens">Which screens it can control</h2>
+    <p>Warmth works on every screen. Backlight and volume need DDC/CI, the way a computer talks to a monitor over the display cable. Most monitors have a switch for it in their own menu. The weakest screen sets the limit: a monitor that can only be dimmed also holds the MacBook back in a bright room.</p>
+    <div class="sideways" role="region" aria-labelledby="screens" tabindex="0">
+    <table aria-labelledby="screens">
       <thead><tr><th scope="col">Screen</th><th scope="col">Brightness</th><th scope="col">Also</th></tr></thead>
       <tbody>
         <tr><th scope="row">MacBook</th><td>Backlight</td><td>True Tone</td></tr>
@@ -380,6 +388,7 @@ if ('CommandEvent' in window) {
         <tr><th scope="row">Any other monitor</th><td>Picture, so it can only be dimmed</td><td>-</td></tr>
       </tbody>
     </table>
+    </div>
   </div>
 </section>
 
@@ -388,8 +397,8 @@ if ('CommandEvent' in window) {
     <h2>Questions</h2>
     <div class="questions">
       <div><h3>Which Macs does it run on?</h3><p>Macs with Apple silicon and macOS 26 or later. Auto Brightness needs the light sensor of a MacBook. With the lid closed the sensor is covered, so the brightness stays where it is.</p></div>
-      <div><h3>Why can my monitor only be dimmed?</h3><p>It does not answer DDC/CI. Turn that on in the monitor's own menu. Some docks, adapters and built-in HDMI ports block it, so try USB-C or DisplayPort.</p></div>
-      <div><h3>Why does it ask for Accessibility?</h3><p>Only for the volume keys. MoniVox has to catch them before macOS does, which macOS allows only for apps switched on there. It never listens to ordinary keystrokes.</p></div>
+      <div><h3>Why can my monitor only be dimmed?</h3><p>It does not answer DDC/CI. Turn that on in the monitor's own menu. Some docks, adapters and built-in HDMI ports block it, so try <span class="whole">USB-C</span> or DisplayPort. Two monitors of the same model look alike over the cable, so MoniVox only dims their picture and leaves their volume alone.</p></div>
+      <div><h3>Why does it ask for Accessibility?</h3><p>Only for the volume keys. MoniVox has to catch them before macOS does, which macOS allows only for apps switched on there. It never listens to ordinary keystrokes. Before you take the permission away, switch the volume keys off in MoniVox: macOS can freeze keyboard and mouse when an app loses it while listening.</p></div>
       <div><h3>Does it use the internet?</h3><p>The app itself never does. Only the install line downloads it, from GitHub.</p></div>
       <div><h3>Why does my monitor stop at 75% brightness?</h3><p>Some monitors refuse to go brighter when a computer asks. The likely reason: they first ask whether to use more power, with "No" preselected. Raise the brightness once with the monitor's own buttons, choose "Yes", then click <strong>Auto Set</strong>.</p></div>
       <div><h3>Can I use it with f.lux, Lunar or MonitorControl?</h3><p>Not at the same time. Two apps that change brightness or colors would undo each other's work.</p></div>
@@ -401,18 +410,18 @@ if ('CommandEvent' in window) {
 
 <section class="part install" id="install">
   <div class="wide">
-    <h2 id="again">Install, update, remove</h2>
+    <h2>Install, update, remove</h2>
     <p>Paste this line into Terminal and press Return. MoniVox starts now and at every login. The same line updates it later.</p>
     <div class="line">
       <code id="line-again">/bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)"</code>
-      <span class="copy"><button type="button" command="--copy" commandfor="line-again" aria-describedby="again">Copy</button><span class="tip" role="status"></span></span>
+      <span class="copy"><button type="button" command="--copy" commandfor="line-again" aria-label="Copy the install line">Copy</button><span class="tip" role="status"></span></span>
     </div>
     <p>The line runs <a href="https://github.com/rupesh-biswas/monivox/blob/main/install.sh">a script you can read</a>. It downloads the app that GitHub built from the public source, checks its signature and puts it into your home folder.</p>
-    <h3 id="remove">To remove it</h3>
+    <h3>To remove it</h3>
     <p>Open the lid, connect your monitors and click <strong>Auto Set All Screens</strong>, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness:</p>
     <div class="line">
       <code id="line-remove">/bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)" - uninstall</code>
-      <span class="copy"><button type="button" command="--copy" commandfor="line-remove" aria-describedby="remove">Copy</button><span class="tip" role="status"></span></span>
+      <span class="copy"><button type="button" command="--copy" commandfor="line-remove" aria-label="Copy the line that removes MoniVox">Copy</button><span class="tip" role="status"></span></span>
     </div>
   </div>
 </section>
