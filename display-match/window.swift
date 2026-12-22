@@ -1,0 +1,328 @@
+// What people see: the main window, the menu bar menu and the test cards.
+import SwiftUI
+
+let menuBarIconKey = "menuBarIcon"
+
+extension DMScreen: Identifiable {
+    public var id: UInt32 { displayID }
+}
+
+@MainActor
+final class Model: ObservableObject {
+    let engine = DMEngine.shared
+
+    init() {
+        NotificationCenter.default.addObserver(forName: DMEngine.changed, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.objectWillChange.send() }
+        }
+    }
+
+    var auto: Binding<Bool> {
+        Binding { self.engine.autoOn } set: { self.engine.autoOn = $0 }
+    }
+
+    // Eyes judge light in ratios, so the slider moves in doublings.
+    var light: Binding<Double> {
+        Binding { log2(self.engine.nits) } set: { self.engine.setAllNits(exp2($0)) }
+    }
+
+    var lightRange: ClosedRange<Double> {
+        log2(engine.lowestNits)...log2(engine.highestNits)
+    }
+
+    var lightPercent: Double {
+        let range = lightRange
+        return 100 * (log2(engine.nits) - range.lowerBound) / (range.upperBound - range.lowerBound)
+    }
+
+    var room: String {
+        let lux = engine.lux
+        if lux < 0 {
+            return "No reading"
+        }
+        let word = lux < 10 ? "Dark" : lux < 100 ? "Dim" : lux < 500 ? "Normal" : "Bright"
+        return "\(word), \(Int(lux.rounded())) lux"
+    }
+
+    var status: String {
+        if !engine.matching {
+            return "This Mac is using its own settings. Matching starts when you connect a monitor."
+        }
+        if !engine.autoOn {
+            return "Brightness stays where you set it."
+        }
+        if engine.lux < 0 {
+            let lidOpen = engine.screens.contains { $0.builtIn }
+            return (lidOpen ? "The light sensor gives no reading." : "The light sensor is in the closed lid.") + " Brightness stays where it is."
+        }
+        if engine.fading {
+            return "Adjusting slowly to the new light."
+        }
+        if engine.waiting {
+            return "The light changed. Waiting to see if it lasts."
+        }
+        if let name = engine.limitingScreen {
+            return "Matched to the room. \(name) is at its brightest, so the others stop there too."
+        }
+        return "Matched to the room."
+    }
+
+    func summary(_ screens: [DMScreen]) -> String {
+        if screens.contains(where: \.busy) {
+            return "Detecting…"
+        }
+        let monitors = screens.filter { !$0.builtIn }
+        if monitors.isEmpty {
+            return "Only this Mac found."
+        }
+        let mac = screens.count > monitors.count ? "this Mac and " : ""
+        let count = monitors.count == 1 ? "1 monitor" : "\(monitors.count) monitors"
+        let backlights = screens.filter { !$0.softwareOnly && $0.setting != nil }.count
+        return "Found \(mac)\(count). Backlight control works on \(backlights) of \(screens.count) screens."
+    }
+}
+
+struct MainView: View {
+    @EnvironmentObject private var model: Model
+    @AppStorage(menuBarIconKey) private var menuBarIcon = true
+
+    var body: some View {
+        let screens = model.engine.screens
+        Form {
+            Section {
+                Toggle(isOn: model.auto) {
+                    Text("Auto Brightness")
+                    Text("Keeps every screen matched to the light in the room, and learns from your changes.")
+                }
+                LabeledContent("Room light", value: model.room)
+                if model.engine.matching {
+                    LightSlider(title: "All screens", owner: nil, value: model.light, range: model.lightRange, percent: model.lightPercent)
+                }
+            } footer: {
+                Text(model.status)
+            }
+            Section("Detected Screens") {
+                Arrangement(screens: screens)
+                Text(model.summary(screens))
+            }
+            ForEach(screens) { screen in
+                ScreenSection(screen: screen, matching: model.engine.matching)
+            }
+            Section {
+                LabeledContent {
+                    Button("Show Test Cards") { TestCards.toggle() }
+                } label: {
+                    Text("Compare by eye")
+                    Text("Puts the same white page on every screen. Click a page to close them.")
+                }
+                Toggle("Show in menu bar", isOn: $menuBarIcon)
+            } footer: {
+                Text("Quitting puts every screen back to its earlier setting.")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minWidth: 460, minHeight: 360)
+    }
+}
+
+// Every screen has the same controls, so VoiceOver also needs to hear whose they are.
+func spoken(_ title: String, _ owner: String?) -> String {
+    owner.map { "\(title), \($0)" } ?? title
+}
+
+struct LightSlider: View {
+    let title: String
+    let owner: String?
+    let value: Binding<Double>
+    let range: ClosedRange<Double>
+    let percent: Double
+
+    var body: some View {
+        Slider(value: value, in: range) {
+            Text(title)
+        } minimumValueLabel: {
+            Image(systemName: "sun.min").accessibilityLabel("Dimmer")
+        } maximumValueLabel: {
+            Image(systemName: "sun.max").accessibilityLabel("Brighter")
+        }
+        .accessibilityLabel(spoken(title, owner))
+        .accessibilityValue("\(Int(percent.rounded()))%")
+    }
+}
+
+// The screens as they stand on the desk, each with its current setting.
+struct Arrangement: View {
+    let screens: [DMScreen]
+
+    var body: some View {
+        let desk = screens.map(\.frame).reduce(CGRect.null) { $0.union($1) }
+        GeometryReader { space in
+            let scale = min(space.size.width / desk.width, space.size.height / desk.height)
+            let left = (space.size.width - desk.width * scale) / 2
+            let top = (space.size.height - desk.height * scale) / 2
+            ForEach(screens) { screen in
+                VStack(spacing: 2) {
+                    Text(screen.name).font(.caption)
+                    Text(screen.setting ?? "-").font(.headline)
+                    Text(screen.connection).font(.caption2).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(4)
+                .frame(width: screen.frame.width * scale - 4, height: screen.frame.height * scale - 4)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.tertiary) }
+                .position(x: left + (screen.frame.midX - desk.minX) * scale, y: top + (desk.maxY - screen.frame.midY) * scale)
+            }
+        }
+        .frame(height: 104)
+        .accessibilityHidden(true)
+    }
+}
+
+struct ScreenSection: View {
+    let screen: DMScreen
+    let matching: Bool
+    private let engine = DMEngine.shared
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                if screen.busy {
+                    ProgressView().controlSize(.small)
+                }
+                Button("Auto Set") { engine.setAutomatically(screen.name) }
+                    .disabled(!matching || screen.busy)
+                    .accessibilityLabel(spoken("Auto Set", screen.name))
+                    .help("Detect this screen again and set it to match the others")
+            } label: {
+                Label {
+                    Text(screen.name)
+                    Text("\(screen.connection), \(screen.picture)")
+                    Text(control)
+                } icon: {
+                    Image(systemName: screen.builtIn ? "laptopcomputer" : "display")
+                }
+            }
+            if let problem = screen.problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.multicolor)
+            }
+            if matching {
+                LabeledContent("Set to", value: setting)
+                LightSlider(title: "Brightness", owner: screen.name, value: brightness, range: min(screen.lowestPercent, screen.percent)...100, percent: screen.percent)
+                warmthSlider
+                    .accessibilityLabel(spoken("Warmth", screen.name))
+                    .accessibilityValue("\(screen.warmth)")
+            }
+        }
+    }
+
+    private var control: String {
+        if screen.builtIn {
+            return matching
+                ? "Backlight control works. macOS auto-brightness and True Tone are off while matching."
+                : "Backlight control works"
+        }
+        if screen.busy {
+            return "Checking backlight control…"
+        }
+        return screen.softwareOnly ? "No backlight control, so this Mac dims its picture" : "Backlight control works"
+    }
+
+    private var setting: String {
+        guard let now = screen.setting else {
+            return "-"
+        }
+        let how = screen.adjusted ? "by hand" : "automatically"
+        guard let before = screen.before else {
+            return "\(now) \(how)"
+        }
+        return "\(now) \(how), was \(before)"
+    }
+
+    private var brightness: Binding<Double> {
+        Binding { screen.percent } set: { engine.setPercent($0, forScreen: screen.name) }
+    }
+
+    private var warmth: Binding<Double> {
+        Binding { Double(screen.warmth) } set: { engine.setWarmth(Int($0.rounded()), forScreen: screen.name) }
+    }
+
+    @ViewBuilder private var warmthSlider: some View {
+        if #available(macOS 26, *) {
+            Slider(value: warmth, in: -15...15, neutralValue: 0) {
+                Text("Warmth")
+            } minimumValueLabel: {
+                Text("Cooler")
+            } maximumValueLabel: {
+                Text("Warmer")
+            }
+        } else {
+            Slider(value: warmth, in: -15...15) {
+                Text("Warmth")
+            } minimumValueLabel: {
+                Text("Cooler")
+            } maximumValueLabel: {
+                Text("Warmer")
+            }
+        }
+    }
+}
+
+struct MenuContent: View {
+    @EnvironmentObject private var model: Model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text("Room Light: \(model.room)")
+        Toggle("Auto Brightness", isOn: model.auto)
+        Divider()
+        Button("Open Display Match") {
+            openWindow(id: "main")
+            NSApp.activate()
+        }
+        Divider()
+        Button("Quit Display Match") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+}
+
+// The same white page on every screen, to judge the match by eye.
+@MainActor
+enum TestCards {
+    private static var windows: [NSWindow] = []
+
+    static func toggle() {
+        if !windows.isEmpty {
+            windows.forEach { $0.close() }
+            windows = []
+            return
+        }
+        for screen in NSScreen.screens {
+            let area = screen.visibleFrame
+            let card = area.insetBy(dx: area.width * 0.3, dy: area.height * 0.2)
+            let window = NSWindow(contentRect: card, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: TestCard())
+            window.orderFront(nil)
+            windows.append(window)
+        }
+    }
+}
+
+struct TestCard: View {
+    var body: some View {
+        Text("The quick brown fox jumps over the lazy dog.")
+            .font(.title)
+            .multilineTextAlignment(.center)
+            .foregroundStyle(.black)
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.white)
+            .contentShape(Rectangle())
+            .onTapGesture { TestCards.toggle() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Closes the test cards")
+    }
+}

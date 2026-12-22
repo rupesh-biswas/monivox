@@ -1,0 +1,1293 @@
+#import "engine.h"
+#include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <objc/message.h>
+
+// -- Room light to screen light. Pure functions, covered by selfcheck.
+
+#define DARK_LUX 10.0
+#define LIT_LUX 250.0
+#define NIGHT_NITS 50.0
+#define DAY_NITS 140.0
+#define LOWEST_NITS 20.0
+#define MAC_NITS 600.0
+#define MONITOR_NITS 350.0
+#define SCREEN_GAMMA 2.2
+// ponytail: LCD backlights rarely go below about 15% of maximum; hand adjustment covers monitors that differ.
+#define BACKLIGHT_FLOOR 0.15
+
+// Changes are in doublings of light: 0.16 is 12%, 0.5 is 41%.
+#define SMALL_CHANGE 0.16
+#define BIG_CHANGE 0.5
+#define SMALL_WAIT 60.0
+#define BIG_WAIT 8.0
+#define FADE_SECONDS_PER_DOUBLING 12.0
+#define SAMPLE_SECONDS 2.0
+#define FADE_TICK 0.1
+#define READINGS 5
+#define RETRY_SAMPLES 5
+#define DDC_TRIES 3
+#define LARGEST_RISE 5
+// Below what this app ever sets: someone turned the Mac screen down to black on purpose.
+#define MAC_BLACK 0.008f
+
+static double clamp(double value, double low, double high) {
+    return MAX(low, MIN(high, value));
+}
+
+// 0 in a dark room, 1 in a lit one, above 1 when brighter still.
+static double room_level(double lux) {
+    return MAX(0, log(MAX(lux, 0.01) / DARK_LUX) / log(LIT_LUX / DARK_LUX));
+}
+
+static double nits_for_room(double lux, double night, double day) {
+    return night * pow(day / night, room_level(lux));
+}
+
+static double between(double low, double high, double level) {
+    return low + (high - low) * level;
+}
+
+// Moves the nearer end so the line passes through `wanted` at this level; the other end moves only at a limit.
+static void solve_ends(double *low, double *high, double level, double wanted, double least, double most) {
+    if (level >= 0.5) {
+        *high = clamp((wanted - *low * (1 - level)) / level, least, most);
+        if (level < 1) {
+            *low = clamp((wanted - *high * level) / (1 - level), least, most);
+        }
+    } else {
+        *low = clamp((wanted - *high * level) / (1 - level), least, most);
+        if (level > 0) {
+            *high = clamp((wanted - *low * (1 - level)) / level, least, most);
+        }
+    }
+}
+
+// Values: mac is linear light 0 to 1, software is picture level 0 to 1, ddc is percent (below 0: dimmed picture).
+static double light_of(NSString *kind, double most, double value) {
+    if ([kind isEqualToString:@"mac"]) {
+        return most * value;
+    }
+    if ([kind isEqualToString:@"software"]) {
+        return most * pow(value, SCREEN_GAMMA);
+    }
+    if (value < 0) {
+        return most * BACKLIGHT_FLOOR * pow(1 + value / 100, SCREEN_GAMMA);
+    }
+    return most * (BACKLIGHT_FLOOR + (1 - BACKLIGHT_FLOOR) * value / 100);
+}
+
+static double lowest_value(NSString *kind) {
+    return [kind isEqualToString:@"mac"] ? 0.01 : [kind isEqualToString:@"software"] ? 0.3 : -50;
+}
+
+static double highest_value(NSString *kind) {
+    return [kind isEqualToString:@"ddc"] ? 100 : 1;
+}
+
+static double value_for(NSString *kind, double most, double nits) {
+    double share = nits / most;
+    double value = share;
+    if ([kind isEqualToString:@"software"]) {
+        value = pow(share, 1 / SCREEN_GAMMA);
+    } else if ([kind isEqualToString:@"ddc"]) {
+        if (share < BACKLIGHT_FLOOR) {
+            value = -100 * (1 - pow(share / BACKLIGHT_FLOOR, 1 / SCREEN_GAMMA));
+        } else {
+            value = 100 * (share - BACKLIGHT_FLOOR) / (1 - BACKLIGHT_FLOOR);
+        }
+    }
+    return clamp(value, lowest_value(kind), highest_value(kind));
+}
+
+typedef struct {
+    double last[READINGS];
+    int count;
+} Readings;
+
+static int by_size(const void *a, const void *b) {
+    double left = *(const double *)a;
+    double right = *(const double *)b;
+    return (left > right) - (left < right);
+}
+
+// The middle one of the last readings, so a hand or shadow passing the sensor changes nothing.
+static double steady(Readings *readings, double lux) {
+    readings->last[readings->count % READINGS] = lux;
+    readings->count++;
+    int used = MIN(readings->count, READINGS);
+    double sorted[READINGS];
+    memcpy(sorted, readings->last, used * sizeof(double));
+    qsort(sorted, used, sizeof(double), by_size);
+    return sorted[used / 2];
+}
+
+typedef struct {
+    double waited;
+    int direction;
+} RoomWatch;
+
+// YES once the room has really changed: a lamp counts after seconds, a small drift only after a minute.
+static BOOL room_changed(RoomWatch *watch, double current, double wanted, double seconds) {
+    double change = log2(wanted / current);
+    int direction = change > SMALL_CHANGE ? 1 : change < -SMALL_CHANGE ? -1 : 0;
+    if (direction != watch->direction) {
+        watch->direction = direction;
+        watch->waited = 0;
+    }
+    if (direction == 0) {
+        return NO;
+    }
+    watch->waited += seconds;
+    if (watch->waited < (fabs(change) >= BIG_CHANGE ? BIG_WAIT : SMALL_WAIT)) {
+        return NO;
+    }
+    *watch = (RoomWatch){0, 0};
+    return YES;
+}
+
+// Plays a room through the watcher and returns how often the screens would change.
+static int changes_for(double (^room)(double second), double seconds, double *nits) {
+    RoomWatch watch = {0, 0};
+    Readings readings = {{0}, 0};
+    int changes = 0;
+    for (double now = 0; now < seconds; now += SAMPLE_SECONDS) {
+        double wanted = nits_for_room(steady(&readings, room(now)), NIGHT_NITS, DAY_NITS);
+        if (room_changed(&watch, *nits, wanted, SAMPLE_SECONDS)) {
+            *nits = wanted;
+            changes++;
+        }
+    }
+    return changes;
+}
+
+// -- Private Apple APIs. ponytail: a macOS update can break them; load reports it.
+
+typedef struct __IOHIDEvent *HIDEventRef;
+typedef struct __IOHIDServiceClient *HIDServiceRef;
+typedef struct __IOHIDEventSystemClient *HIDSystemRef;
+extern HIDSystemRef IOHIDEventSystemClientCreate(CFAllocatorRef allocator);
+extern int IOHIDEventSystemClientSetMatching(HIDSystemRef client, CFDictionaryRef match);
+extern CFArrayRef IOHIDEventSystemClientCopyServices(HIDSystemRef client);
+extern HIDEventRef IOHIDServiceClientCopyEvent(HIDServiceRef service, int64_t type, int32_t options, int64_t timeout);
+extern double IOHIDEventGetFloatValue(HIDEventRef event, int32_t field);
+#define HID_LIGHT_EVENT 12
+
+static int (*get_brightness)(CGDirectDisplayID, float *);
+static int (*get_linear)(CGDirectDisplayID, float *);
+static int (*set_linear)(CGDirectDisplayID, float);
+static int (*get_auto)(CGDirectDisplayID, bool *);
+static int (*set_auto)(CGDirectDisplayID, bool);
+static id true_tone;
+
+static BOOL load_apis(void) {
+    void *h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY);
+    dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY);
+    if (h == NULL) {
+        return NO;
+    }
+    get_brightness = dlsym(h, "DisplayServicesGetBrightness");
+    get_linear = dlsym(h, "DisplayServicesGetLinearBrightness");
+    set_linear = dlsym(h, "DisplayServicesSetLinearBrightness");
+    get_auto = dlsym(h, "DisplayServicesAmbientLightCompensationEnabled");
+    set_auto = dlsym(h, "DisplayServicesEnableAmbientLightCompensation");
+    true_tone = [[NSClassFromString(@"CBTrueToneClient") alloc] init];
+    return get_brightness && get_linear && set_linear && get_auto && set_auto && true_tone;
+}
+
+static BOOL get_true_tone(void) {
+    return ((BOOL (*)(id, SEL))objc_msgSend)(true_tone, NSSelectorFromString(@"enabled"));
+}
+
+static void set_true_tone(BOOL on) {
+    ((BOOL (*)(id, SEL, BOOL))objc_msgSend)(true_tone, NSSelectorFromString(@"setEnabled:"), on);
+}
+
+// Lux from the MacBook's light sensor, or -1 when there is no reading.
+static double read_lux(void) {
+    static HIDSystemRef client;
+    if (client == NULL) {
+        client = IOHIDEventSystemClientCreate(kCFAllocatorDefault);
+        if (client == NULL) {
+            return -1;
+        }
+        IOHIDEventSystemClientSetMatching(client, (__bridge CFDictionaryRef)@{@"PrimaryUsagePage": @0xff00, @"PrimaryUsage": @4});
+    }
+    double lux = -1;
+    NSArray *services = CFBridgingRelease(IOHIDEventSystemClientCopyServices(client));
+    for (id service in services) {
+        HIDEventRef event = IOHIDServiceClientCopyEvent((__bridge HIDServiceRef)service, HID_LIGHT_EVENT, 0, 0);
+        if (event != NULL) {
+            lux = IOHIDEventGetFloatValue(event, HID_LIGHT_EVENT << 16);
+            CFRelease(event);
+            break;
+        }
+    }
+    return lux;
+}
+
+// -- What macOS knows about a screen
+
+static CGDirectDisplayID screen_id(NSScreen *screen) {
+    return [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+}
+
+static BOOL is_mac(NSScreen *screen) {
+    return CGDisplayIsBuiltin(screen_id(screen)) != 0;
+}
+
+static NSString *connection_of(NSScreen *screen) {
+    if (is_mac(screen)) {
+        return @"Built in";
+    }
+    NSNumber *vendor = @(CGDisplayVendorNumber(screen_id(screen)));
+    NSNumber *model = @(CGDisplayModelNumber(screen_id(screen)));
+    NSString *plug = nil;
+    io_iterator_t found = MACH_PORT_NULL;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMobileFramebuffer"), &found) != KERN_SUCCESS) {
+        return @"Connection unknown";
+    }
+    io_service_t service;
+    while ((service = IOIteratorNext(found)) != MACH_PORT_NULL) {
+        NSDictionary *attributes = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, CFSTR("DisplayAttributes"), NULL, 0));
+        NSDictionary *transport = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, CFSTR("Transport"), NULL, 0));
+        NSDictionary *product = attributes[@"ProductAttributes"];
+        if ([product[@"LegacyManufacturerID"] isEqual:vendor] && [product[@"ProductID"] isEqual:model]) {
+            plug = transport[@"Downstream"];
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(found);
+    // No Apple silicon Mac has a DisplayPort socket, so DisplayPort always arrives over USB-C.
+    if ([plug isEqualToString:@"DP"]) {
+        return @"USB-C (DisplayPort)";
+    }
+    return plug ?: @"Connection unknown";
+}
+
+static NSString *picture_of(NSScreen *screen) {
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(screen_id(screen));
+    if (mode == NULL) {
+        return @"Resolution unknown";
+    }
+    NSString *text = [NSString stringWithFormat:@"%zu × %zu", CGDisplayModeGetPixelWidth(mode), CGDisplayModeGetPixelHeight(mode)];
+    double hertz = CGDisplayModeGetRefreshRate(mode);
+    CGDisplayModeRelease(mode);
+    return hertz > 0 ? [text stringByAppendingFormat:@", %.0f Hz", hertz] : text;
+}
+
+// Runs the ddc helper (about 0.3 s, never on the main thread). Percent after the call, or -1 without an answer.
+static int run_ddc(NSString *name, int percent, int most, int *reported_most) {
+    NSTask *task = [[NSTask alloc] init];
+    NSString *folder = NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent;
+    task.executableURL = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"ddc"]];
+    NSString *raw = @((int)lround(percent * most / 100.0)).stringValue;
+    task.arguments = percent < 0 ? @[name, @"10"] : @[name, @"10", raw];
+    NSPipe *pipe = [NSPipe pipe];
+    task.standardOutput = pipe;
+    if (![task launchAndReturnError:nil]) {
+        return -1;
+    }
+    NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
+    [task waitUntilExit];
+    BOOL ok = task.terminationStatus == 0;
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (percent >= 0) {
+        NSRange kept = [text rangeOfString:@"read back "];
+        int value = kept.location == NSNotFound ? -1 : [text substringFromIndex:NSMaxRange(kept)].intValue;
+        return ok ? percent : value < 0 ? -1 : (int)lround(100.0 * value / most);
+    }
+    if (!ok) {
+        return -1;
+    }
+    NSRange current = [text rangeOfString:@"current="];
+    NSRange maximum = [text rangeOfString:@"max="];
+    if (current.location == NSNotFound || maximum.location == NSNotFound) {
+        return -1;
+    }
+    *reported_most = [text substringFromIndex:NSMaxRange(maximum)].intValue;
+    if (*reported_most <= 0) {
+        return -1;
+    }
+    return (int)lround(100.0 * [text substringFromIndex:NSMaxRange(current)].intValue / *reported_most);
+}
+
+@interface DMScreen ()
+@property (readwrite) CGDirectDisplayID displayID;
+@property (readwrite) NSString *name;
+@property (readwrite) NSRect frame;
+@property (readwrite) BOOL builtIn;
+@property (readwrite) BOOL busy;
+@property (readwrite) BOOL softwareOnly;
+@property (readwrite) BOOL adjusted;
+@property (readwrite) NSString *connection;
+@property (readwrite) NSString *picture;
+@property (readwrite, nullable) NSString *setting;
+@property (readwrite, nullable) NSString *before;
+@property (readwrite, nullable) NSString *problem;
+@property (readwrite) double percent;
+@property (readwrite) double lowestPercent;
+@property (readwrite) NSInteger warmth;
+@end
+@implementation DMScreen
+@end
+
+@implementation DMEngine {
+    NSMutableDictionary *_state;
+    NSTimer *_saveTimer;
+    NSTimer *_fadeTimer;
+    NSTimer *_settleTimer;
+    id _fadeActivity;
+    double _fadeTarget;
+    double _pretendLux;
+    double _lastSample;
+    int _samples;
+    Readings _readings;
+    RoomWatch _watch;
+    NSString *_layout;
+    // Mac light as last set by this app, and as last seen after somebody else changed it.
+    float _macSet;
+    float _macMoved;
+    dispatch_queue_t _queue;
+    // By monitor name: percent last read back, percent still to send, last failure, connection text.
+    NSMutableDictionary<NSString *, NSNumber *> *_confirmed;
+    NSMutableDictionary<NSString *, NSNumber *> *_wanted;
+    NSMutableDictionary<NSString *, NSString *> *_problems;
+    // By monitor name: highest percent it accepts, known once it refused more.
+    NSMutableDictionary<NSString *, NSNumber *> *_limits;
+    NSMutableDictionary<NSString *, NSString *> *_connections;
+    NSMutableSet<NSString *> *_reading;
+    // By display id: untouched color table, and the change now in effect.
+    NSMutableDictionary<NSNumber *, NSArray<NSData *> *> *_tables;
+    NSMutableDictionary<NSNumber *, NSString *> *_applied;
+}
+
++ (DMEngine *)shared {
+    static DMEngine *engine;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ engine = [[DMEngine alloc] init]; });
+    return engine;
+}
+
++ (NSNotificationName)changed {
+    return @"DMChanged";
+}
+
+- (void)announce {
+    [NSNotificationCenter.defaultCenter postNotificationName:DMEngine.changed object:nil];
+}
+
+// -- Saved state
+
+static NSString *state_folder(void) {
+    NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/displaymatch"];
+    [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    return folder;
+}
+
+static NSString *state_path(void) {
+    return [state_folder() stringByAppendingPathComponent:@"state.plist"];
+}
+
+- (BOOL)load {
+    _pretendLux = -1;
+    _lux = -1;
+    _confirmed = [NSMutableDictionary dictionary];
+    _wanted = [NSMutableDictionary dictionary];
+    _problems = [NSMutableDictionary dictionary];
+    _limits = [NSMutableDictionary dictionary];
+    _connections = [NSMutableDictionary dictionary];
+    _reading = [NSMutableSet set];
+    _applied = [NSMutableDictionary dictionary];
+    _queue = dispatch_queue_create("ddc", DISPATCH_QUEUE_SERIAL);
+    NSData *data = [NSData dataWithContentsOfFile:state_path()];
+    if (data != nil) {
+        _state = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:nil error:nil];
+    }
+    _state = _state ?: [NSMutableDictionary dictionary];
+    NSDictionary *defaults = @{@"auto": @YES, @"night": @(NIGHT_NITS), @"day": @(DAY_NITS), @"nits": @(DAY_NITS)};
+    for (NSString *key in defaults) {
+        _state[key] = _state[key] ?: defaults[key];
+    }
+    _state[@"screens"] = _state[@"screens"] ?: [NSMutableDictionary dictionary];
+    return load_apis();
+}
+
+// NO when another copy is running. The lock lasts until this process ends.
+- (BOOL)claimScreens {
+    NSString *path = [state_folder() stringByAppendingPathComponent:@"lock"];
+    int lock = open(path.fileSystemRepresentation, O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK | O_CLOEXEC, 0600);
+    return lock >= 0 || errno != EWOULDBLOCK;
+}
+
+- (BOOL)save {
+    [_saveTimer invalidate];
+    _saveTimer = nil;
+    BOOL ok = [_state writeToFile:state_path() atomically:YES];
+    if (!ok) {
+        NSLog(@"FAILED: cannot save %@", state_path());
+    }
+    return ok;
+}
+
+- (void)saveSoon {
+    [_saveTimer invalidate];
+    _saveTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:NO block:^(NSTimer *t) { (void)t; [self save]; }];
+}
+
+- (BOOL)autoOn {
+    return [_state[@"auto"] boolValue];
+}
+
+- (double)nits {
+    return [_state[@"nits"] doubleValue];
+}
+
+// -- Screens. In a saved entry, night and day are hand corrections in doublings, held means still to be put back.
+
+- (NSMutableDictionary *)entryFor:(NSString *)name {
+    return _state[@"screens"][name];
+}
+
+- (NSScreen *)screenNamed:(NSString *)name {
+    for (NSScreen *screen in NSScreen.screens) {
+        if ([screen.localizedName isEqualToString:name]) {
+            return screen;
+        }
+    }
+    return nil;
+}
+
+- (NSMutableDictionary *)addEntry:(NSString *)name kind:(NSString *)kind most:(double)most {
+    NSNumber *warmth = [self entryFor:name][@"warmth"] ?: @0;
+    NSMutableDictionary *entry = [@{@"kind": kind, @"most": @(most), @"night": @0.0, @"day": @0.0, @"warmth": warmth, @"autoWarmth": warmth, @"held": @NO} mutableCopy];
+    _state[@"screens"][name] = entry;
+    NSLog(@"found %@: %@, about %.0f nits at full", name, kind, most);
+    [self saveSoon];
+    return entry;
+}
+
+// 0 at night light, 1 at day light: where the hand corrections apply.
+static double hand_level(double nits) {
+    return clamp(log(nits / NIGHT_NITS) / log(DAY_NITS / NIGHT_NITS), 0, 1);
+}
+
+- (double)nitsFor:(NSDictionary *)entry {
+    double hand = between([entry[@"night"] doubleValue], [entry[@"day"] doubleValue], hand_level(self.nits));
+    return self.nits * exp2(hand);
+}
+
+- (double)valueFor:(NSDictionary *)entry {
+    return value_for(entry[@"kind"], [entry[@"most"] doubleValue], [self nitsFor:entry]);
+}
+
+- (double)lowestNits {
+    return LOWEST_NITS;
+}
+
+- (double)mostNitsOf:(NSString *)name {
+    NSDictionary *entry = [self entryFor:name];
+    NSString *kind = entry[@"kind"];
+    double highest = _limits[name] ? _limits[name].doubleValue : highest_value(kind);
+    return light_of(kind, [entry[@"most"] doubleValue], highest);
+}
+
+// The weakest screen sets the ceiling, else the others would outshine it.
+- (double)findCeiling:(NSString **)name {
+    double ceiling = MAC_NITS;
+    for (NSScreen *screen in NSScreen.screens) {
+        NSDictionary *entry = [self entryFor:screen.localizedName];
+        if (entry == nil) {
+            continue;
+        }
+        double most = [self mostNitsOf:screen.localizedName] / exp2([entry[@"day"] doubleValue]);
+        if (most < ceiling) {
+            ceiling = most;
+            *name = screen.localizedName;
+        }
+    }
+    return MAX(ceiling, LOWEST_NITS);
+}
+
+- (double)highestNits {
+    NSString *name = nil;
+    return [self findCeiling:&name];
+}
+
+- (NSString *)limitingScreen {
+    NSString *name = nil;
+    double ceiling = [self findCeiling:&name];
+    return self.nits > ceiling * 0.98 ? name : nil;
+}
+
+- (double)nitsForRoom:(double)lux {
+    return nits_for_room(lux, [_state[@"night"] doubleValue], [_state[@"day"] doubleValue]);
+}
+
+- (double)reachable:(double)nits {
+    return clamp(nits, self.lowestNits, self.highestNits);
+}
+
+- (NSArray<DMScreen *> *)screens {
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSScreen *screen in NSScreen.screens) {
+        NSString *name = screen.localizedName;
+        NSDictionary *entry = [self entryFor:name];
+        DMScreen *view = [[DMScreen alloc] init];
+        view.displayID = screen_id(screen);
+        view.name = name;
+        view.frame = screen.frame;
+        view.builtIn = is_mac(screen);
+        view.busy = [_reading containsObject:name];
+        view.softwareOnly = [entry[@"kind"] isEqualToString:@"software"];
+        _connections[name] = _connections[name] ?: connection_of(screen);
+        view.connection = _connections[name];
+        view.picture = picture_of(screen);
+        view.problem = _problems[name];
+        view.warmth = [entry[@"warmth"] integerValue];
+        BOOL moved = fabs([entry[@"night"] doubleValue]) > 0.02 || fabs([entry[@"day"] doubleValue]) > 0.02;
+        view.adjusted = moved || (entry != nil && ![entry[@"warmth"] isEqual:entry[@"autoWarmth"]]);
+        if (view.builtIn) {
+            [self describeMac:view entry:entry screen:screen];
+        } else if (entry != nil) {
+            [self describeMonitor:view entry:entry];
+        }
+        [all addObject:view];
+    }
+    return all;
+}
+
+// Settings shown are read back from the screen, not what the app meant to set.
+- (void)describeMac:(DMScreen *)view entry:(NSDictionary *)entry screen:(NSScreen *)screen {
+    float slider = 0;
+    float linear = 0;
+    if (get_brightness(screen_id(screen), &slider) != 0 || get_linear(screen_id(screen), &linear) != 0) {
+        view.problem = @"macOS did not report the brightness.";
+        return;
+    }
+    // The meaning of macOS's own percent shifts with its auto-brightness, so the slider follows the light.
+    view.percent = 100 * pow(linear, 1 / SCREEN_GAMMA);
+    view.lowestPercent = 20;
+    view.setting = [NSString stringWithFormat:@"%.0f%%", slider * 100];
+    if ([entry[@"held"] boolValue]) {
+        view.before = [NSString stringWithFormat:@"%.0f%%", [entry[@"before"][@"slider"] doubleValue] * 100];
+    }
+}
+
+- (void)describeMonitor:(DMScreen *)view entry:(NSDictionary *)entry {
+    double value = [self valueFor:entry];
+    if (view.softwareOnly) {
+        view.percent = value * 100;
+        view.lowestPercent = 100 * lowest_value(entry[@"kind"]);
+        view.setting = [NSString stringWithFormat:@"%.0f%%", value * 100];
+        return;
+    }
+    view.percent = MAX(0, value);
+    if (_limits[view.name] != nil && view.problem == nil) {
+        view.problem = [NSString stringWithFormat:@"This monitor stops near %@%%. If it shows a power message, choose Yes there, then click Auto Set.", _limits[view.name]];
+    }
+    if ([entry[@"held"] boolValue]) {
+        view.before = [NSString stringWithFormat:@"%@%%", entry[@"before"]];
+    }
+    NSNumber *confirmed = _confirmed[view.name];
+    if (confirmed == nil) {
+        return;
+    }
+    BOOL below = confirmed.intValue == 0 && value < -0.5;
+    view.setting = [NSString stringWithFormat:below ? @"%@%%, dimmed further by the Mac" : @"%@%%", confirmed];
+    BOOL settled = _matching && !self.fading && _wanted[view.name] == nil;
+    BOOL changed_outside = settled && abs(confirmed.intValue - (int)MAX(0, lround(value))) > 1;
+    view.adjusted = view.adjusted || changed_outside;
+}
+
+// -- Setting screens
+
+// Sends only the newest value, so a dragged slider never builds a backlog.
+- (void)send:(NSString *)name percent:(int)percent {
+    if (_limits[name] != nil) {
+        percent = MIN(percent, _limits[name].intValue);
+    }
+    BOOL busy = _wanted[name] != nil;
+    if (!busy && [_confirmed[name] isEqual:@(percent)]) {
+        [_problems removeObjectForKey:name];
+        return;
+    }
+    _wanted[name] = @(percent);
+    if (busy) {
+        return;
+    }
+    int most = [[self entryFor:name][@"steps"] intValue] ?: 100;
+    dispatch_async(_queue, ^{
+        __block int target = percent;
+        while (target >= 0) {
+            dispatch_sync(dispatch_get_main_queue(), ^{ target = [self nextStep:name]; });
+            int result = -1;
+            for (int tries = 0; tries < DDC_TRIES && result != target; tries++) {
+                result = run_ddc(name, target, most, NULL);
+            }
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                BOOL last = result != target || self->_wanted[name].intValue == target;
+                if (last) {
+                    [self->_wanted removeObjectForKey:name];
+                }
+                [self monitor:name answered:result for:target];
+                target = last ? -1 : target;
+            });
+        }
+    });
+}
+
+// Rises in small steps, so a monitor that refuses more shows where it stops. Giving a setting back takes one step.
+- (int)nextStep:(NSString *)name {
+    int wanted = _wanted[name].intValue;
+    NSNumber *now = _confirmed[name];
+    return !_matching || now == nil ? wanted : MIN(wanted, now.intValue + LARGEST_RISE);
+}
+
+- (void)monitor:(NSString *)name answered:(int)result for:(int)target {
+    if (result >= 0) {
+        _confirmed[name] = @(result);
+        [_problems removeObjectForKey:name];
+    }
+    // Below half, a refusal is a hiccup, not the monitor's limit.
+    if (result >= 50 && result < target) {
+        NSLog(@"%@ refused %d%%, its limit is %d%%", name, target, result);
+        _limits[name] = @(result);
+        [self changeNits:self.nits];
+    } else if (result >= 0 && result != target) {
+        NSLog(@"FAILED: %@ refused %d%%, stays at %d%%", name, target, result);
+        _problems[name] = [NSString stringWithFormat:@"Refused the change and stays at %d%%.", result];
+    } else if (result < 0) {
+        NSNumber *last = _confirmed[name];
+        // Retried every few seconds, so say it once.
+        if (last != nil || _problems[name] == nil) {
+            _problems[name] = last ? [NSString stringWithFormat:@"Not responding. Last confirmed at %@%%.", last] : @"Not responding.";
+            NSLog(@"FAILED: %@ is not responding", name);
+        }
+        [_confirmed removeObjectForKey:name];
+    }
+    [self announce];
+}
+
+- (void)captureTables {
+    CGDisplayRestoreColorSyncSettings();
+    _tables = [NSMutableDictionary dictionary];
+    [_applied removeAllObjects];
+    for (NSScreen *screen in NSScreen.screens) {
+        CGGammaValue r[1024], g[1024], b[1024];
+        uint32_t count = 0;
+        if (CGGetDisplayTransferByTable(screen_id(screen), 1024, r, g, b, &count) != kCGErrorSuccess) {
+            NSLog(@"FAILED: cannot read the color table of %@", screen.localizedName);
+            continue;
+        }
+        size_t bytes = count * sizeof(CGGammaValue);
+        _tables[@(screen_id(screen))] = @[[NSData dataWithBytes:r length:bytes], [NSData dataWithBytes:g length:bytes], [NSData dataWithBytes:b length:bytes]];
+    }
+}
+
+- (void)setTable:(NSScreen *)screen level:(float)level warmth:(int)warmth {
+    NSNumber *key = @(screen_id(screen));
+    NSArray<NSData *> *base = _tables[key];
+    NSString *change = [NSString stringWithFormat:@"%.4f %d", level, warmth];
+    if (base == nil || [_applied[key] isEqual:change]) {
+        return;
+    }
+    float scale[3] = {level, level, level};
+    if (warmth > 0) {
+        scale[1] *= 1 - 0.010f * warmth;
+        scale[2] *= 1 - 0.025f * warmth;
+    } else {
+        scale[0] *= 1 + 0.020f * warmth;
+        scale[1] *= 1 + 0.006f * warmth;
+    }
+    CGGammaValue table[3][1024];
+    uint32_t count = (uint32_t)(base[0].length / sizeof(CGGammaValue));
+    for (int channel = 0; channel < 3; channel++) {
+        const CGGammaValue *from = base[channel].bytes;
+        for (uint32_t i = 0; i < count; i++) {
+            table[channel][i] = from[i] * scale[channel];
+        }
+    }
+    if (CGSetDisplayTransferByTable(screen_id(screen), count, table[0], table[1], table[2]) != kCGErrorSuccess) {
+        _problems[screen.localizedName] = @"macOS refused the color change.";
+        NSLog(@"FAILED: cannot set the color table of %@", screen.localizedName);
+        return;
+    }
+    _applied[key] = change;
+}
+
+- (void)setMac:(NSScreen *)screen linear:(float)linear {
+    float now = 0;
+    if (get_linear(screen_id(screen), &now) == 0 && now < MAC_BLACK) {
+        return;
+    }
+    _macSet = linear;
+    NSString *problem = nil;
+    if (set_linear(screen_id(screen), linear) != 0) {
+        problem = @"macOS refused the brightness change.";
+        NSLog(@"FAILED: cannot set the Mac's brightness");
+    }
+    _problems[screen.localizedName] = problem;
+}
+
+- (void)applyScreen:(NSScreen *)screen {
+    NSString *name = screen.localizedName;
+    NSDictionary *entry = [self entryFor:name];
+    if (!_matching || entry == nil) {
+        return;
+    }
+    NSString *kind = entry[@"kind"];
+    double value = [self valueFor:entry];
+    double picture = 1;
+    if ([kind isEqualToString:@"mac"]) {
+        [self setMac:screen linear:(float)value];
+    } else if ([kind isEqualToString:@"ddc"]) {
+        // Its own setting must be read and saved before the first change.
+        if ([entry[@"held"] boolValue] && ![_reading containsObject:name]) {
+            [self send:name percent:(int)MAX(0, lround(value))];
+        }
+        picture = value < 0 ? 1 + value / 100 : 1;
+    } else {
+        picture = value;
+    }
+    [self setTable:screen level:(float)picture warmth:[entry[@"warmth"] intValue]];
+}
+
+- (void)applyAll {
+    for (NSScreen *screen in NSScreen.screens) {
+        [self applyScreen:screen];
+    }
+}
+
+- (void)changeNits:(double)nits {
+    _state[@"nits"] = @([self reachable:nits]);
+    [self applyAll];
+    [self saveSoon];
+    [self announce];
+}
+
+// -- Taking over screens and giving them back
+
+- (BOOL)holdMac:(NSScreen *)screen {
+    CGDirectDisplayID mac = screen_id(screen);
+    NSMutableDictionary *entry = [self entryFor:screen.localizedName] ?: [self addEntry:screen.localizedName kind:@"mac" most:MAC_NITS];
+    if (![entry[@"held"] boolValue]) {
+        float slider = 0;
+        float linear = 0;
+        bool automatic = false;
+        if (get_brightness(mac, &slider) != 0 || get_linear(mac, &linear) != 0 || get_auto(mac, &automatic) != 0) {
+            NSLog(@"FAILED: cannot read the Mac's settings, changing nothing");
+            return NO;
+        }
+        entry[@"before"] = @{@"slider": @(slider), @"linear": @(linear), @"auto": @(automatic), @"trueTone": @(get_true_tone())};
+        entry[@"held"] = @YES;
+        // Saved before anything changes, so a crash can still be undone.
+        if (![self save]) {
+            entry[@"held"] = @NO;
+            return NO;
+        }
+    }
+    set_true_tone(NO);
+    if (set_auto(mac, false) != 0) {
+        NSLog(@"FAILED: cannot pause macOS auto-brightness");
+    }
+    return YES;
+}
+
+- (void)releaseMac {
+    for (NSScreen *screen in NSScreen.screens) {
+        NSMutableDictionary *entry = [self entryFor:screen.localizedName];
+        if (!is_mac(screen) || ![entry[@"held"] boolValue]) {
+            continue;
+        }
+        NSDictionary *before = entry[@"before"];
+        BOOL automatic = [before[@"auto"] boolValue];
+        int error = set_auto(screen_id(screen), automatic);
+        // With auto-brightness back on, macOS picks the level for this room itself.
+        if (!automatic) {
+            error |= set_linear(screen_id(screen), [before[@"linear"] floatValue]);
+        }
+        set_true_tone([before[@"trueTone"] boolValue]);
+        entry[@"held"] = @(error != 0);
+        NSLog(@"Mac back to its own settings: %@", error == 0 ? @"done" : @"FAILED");
+        [self save];
+    }
+}
+
+- (void)readMonitor:(NSScreen *)screen then:(void (^)(void))next {
+    NSString *name = screen.localizedName;
+    [_reading addObject:name];
+    dispatch_async(_queue, ^{
+        int most = 0;
+        int percent = run_ddc(name, -1, 100, &most);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self->_reading removeObject:name];
+            [self monitor:name reads:percent steps:most];
+            next();
+            [self announce];
+        });
+    });
+}
+
+- (void)monitor:(NSString *)name reads:(int)percent steps:(int)steps {
+    NSMutableDictionary *entry = [self entryFor:name];
+    if (percent < 0) {
+        if (entry == nil) {
+            // Its light is unknown, so assume it suits the day and only ever dim it.
+            [self addEntry:name kind:@"software" most:[_state[@"day"] doubleValue]];
+        } else if ([entry[@"kind"] isEqualToString:@"ddc"]) {
+            [self monitor:name answered:-1 for:-1];
+        } else {
+            [_problems removeObjectForKey:name];
+        }
+        return;
+    }
+    if (![entry[@"kind"] isEqualToString:@"ddc"]) {
+        entry = [self addEntry:name kind:@"ddc" most:MONITOR_NITS];
+    }
+    if (_problems[name] != nil && _confirmed[name] == nil) {
+        NSLog(@"%@ answers again, at %d%%", name, percent);
+    }
+    // A refusal stays true while the monitor keeps its old value.
+    if (![_confirmed[name] isEqual:@(percent)]) {
+        [_problems removeObjectForKey:name];
+    }
+    entry[@"steps"] = @(steps);
+    _confirmed[name] = @(percent);
+    if (![entry[@"held"] boolValue]) {
+        entry[@"before"] = @(percent);
+        entry[@"held"] = @YES;
+        [self save];
+    }
+}
+
+- (void)readMonitors {
+    for (NSScreen *screen in NSScreen.screens) {
+        NSDictionary *entry = [self entryFor:screen.localizedName];
+        if (_matching && _wanted[screen.localizedName] == nil && [entry[@"kind"] isEqualToString:@"ddc"]) {
+            [self readMonitor:screen then:^{}];
+        }
+    }
+}
+
+- (NSString *)layout {
+    NSMutableString *text = [NSMutableString string];
+    for (NSScreen *screen in NSScreen.screens) {
+        [text appendFormat:@"%u %@ %@\n", screen_id(screen), screen.localizedName, picture_of(screen)];
+    }
+    return text;
+}
+
+- (void)findScreens {
+    NSScreen *mac = nil;
+    BOOL external = NO;
+    for (NSScreen *screen in NSScreen.screens) {
+        if (is_mac(screen)) {
+            mac = screen;
+        } else {
+            external = YES;
+        }
+    }
+    [self stopFade];
+    _layout = self.layout;
+    _watch = (RoomWatch){0, 0};
+    _readings.count = 0;
+    _macSet = 0;
+    [_connections removeAllObjects];
+    [_confirmed removeAllObjects];
+    [_problems removeAllObjects];
+    [_limits removeAllObjects];
+    [self readRoom];
+    if (!external) {
+        _matching = NO;
+        CGDisplayRestoreColorSyncSettings();
+        [_applied removeAllObjects];
+        [self releaseMac];
+        [self announce];
+        return;
+    }
+    if (mac != nil && ![self holdMac:mac]) {
+        _matching = NO;
+        _problems[mac.localizedName] = @"macOS did not report its settings, so nothing was changed.";
+        [self announce];
+        return;
+    }
+    _matching = YES;
+    [self captureTables];
+    for (NSScreen *screen in NSScreen.screens) {
+        if (!is_mac(screen)) {
+            [self readMonitor:screen then:^{ [self matchRoomNow]; }];
+        }
+    }
+    [self matchRoomNow];
+    NSLog(@"found %lu screens, room %.0f lux", NSScreen.screens.count, _lux);
+    [self announce];
+}
+
+- (void)matchRoomNow {
+    [self changeNits:self.autoOn && _lux >= 0 ? [self nitsForRoom:_lux] : self.nits];
+}
+
+// -- Room light
+
+- (void)readRoom {
+    BOOL lid_open = NO;
+    for (NSScreen *screen in NSScreen.screens) {
+        lid_open = lid_open || is_mac(screen);
+    }
+    // The sensor sits in the lid, so a closed lid would read as night.
+    double lux = _pretendLux >= 0 ? _pretendLux : lid_open ? read_lux() : -1;
+    if ((lux < 0) != (_lux < 0)) {
+        NSLog(lux < 0 ? @"no light reading, lid %@" : @"light reading, lid %@", lid_open ? @"open" : @"closed");
+    }
+    if (lux < 0) {
+        _readings.count = 0;
+        _lux = -1;
+        return;
+    }
+    _lux = steady(&_readings, lux);
+}
+
+- (void)sampleRoom {
+    double now = NSProcessInfo.processInfo.systemUptime;
+    // macOS may delay background timers, so count real time, but never a whole sleep.
+    double seconds = clamp(now - _lastSample, 0, 3 * SAMPLE_SECONDS);
+    _lastSample = now;
+    for (NSScreen *screen in NSScreen.screens) {
+        // A sleeping screen would miss the change or wake up from it.
+        if (CGDisplayIsAsleep(screen_id(screen))) {
+            return;
+        }
+    }
+    [self readRoom];
+    [self keepMacAutoOff];
+    [self followBrightnessKeys];
+    if (++_samples % RETRY_SAMPLES == 0) {
+        [self retryMonitors];
+    }
+    if (!_matching || !self.autoOn || _lux < 0 || self.fading) {
+        _watch = (RoomWatch){0, 0};
+    } else {
+        double wanted = [self reachable:[self nitsForRoom:_lux]];
+        if (room_changed(&_watch, self.nits, wanted, seconds)) {
+            [self fadeTo:wanted];
+        }
+    }
+    [self announce];
+}
+
+- (void)retryMonitors {
+    for (NSScreen *screen in NSScreen.screens) {
+        NSString *name = screen.localizedName;
+        // Asking again after a refusal could bring up the monitor's own message each time, so only silence is retried.
+        BOOL silent = _problems[name] != nil && _confirmed[name] == nil && _wanted[name] == nil && !is_mac(screen);
+        if (_matching && silent) {
+            [self readMonitor:screen then:^{ [self applyScreen:screen]; }];
+        }
+    }
+}
+
+- (NSScreen *)macScreen {
+    for (NSScreen *screen in NSScreen.screens) {
+        if (is_mac(screen)) {
+            return screen;
+        }
+    }
+    return nil;
+}
+
+// If macOS auto-brightness is switched on while matching, both would steer the Mac.
+- (void)keepMacAutoOff {
+    NSScreen *mac = [self macScreen];
+    bool automatic = false;
+    if (!_matching || mac == nil || get_auto(screen_id(mac), &automatic) != 0 || !automatic) {
+        return;
+    }
+    NSLog(@"macOS auto-brightness was switched on, off again while matching");
+    [self holdMac:mac];
+    [self applyScreen:mac];
+}
+
+// Mac light when something other than this app changed it, else 0.
+- (float)macChangedOutside {
+    float linear = 0;
+    NSScreen *mac = [self macScreen];
+    if (!_matching || _macSet <= 0 || mac == nil || get_linear(screen_id(mac), &linear) != 0 || linear < MAC_BLACK) {
+        return 0;
+    }
+    return fabs(log2(linear / _macSet)) > 0.03 ? linear : 0;
+}
+
+// Brightness keys reach only the Mac, so give every screen the same change.
+- (void)followBrightnessKeys {
+    float linear = [self macChangedOutside];
+    BOOL settled = linear > 0 && fabsf(linear - _macMoved) < 0.001f;
+    _macMoved = linear;
+    // macOS also dims an idle Mac; only a change made while someone is at the keyboard counts.
+    double idle = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType);
+    if (!settled || idle > 5 * SAMPLE_SECONDS) {
+        return;
+    }
+    NSScreen *mac = [self macScreen];
+    double wanted = linear * MAC_NITS;
+    double hand = log2([self nitsFor:[self entryFor:mac.localizedName]] / self.nits);
+    NSLog(@"brightness keys: Mac at %.0f nits, the other screens follow", wanted);
+    [self setAllNits:wanted / exp2(hand)];
+    // Past what the weakest screen reaches, the Mac goes on alone.
+    [self setNits:wanted forScreen:mac.localizedName];
+}
+
+- (BOOL)waiting {
+    return _watch.direction != 0;
+}
+
+- (BOOL)fading {
+    return _fadeTimer != nil;
+}
+
+- (void)stopFade {
+    [_fadeTimer invalidate];
+    _fadeTimer = nil;
+    if (_fadeActivity != nil) {
+        [NSProcessInfo.processInfo endActivity:_fadeActivity];
+        _fadeActivity = nil;
+    }
+}
+
+- (void)fadeTo:(double)nits {
+    [self stopFade];
+    NSLog(@"room %.0f lux: %.0f to %.0f nits", _lux, self.nits, nits);
+    _fadeTarget = nits;
+    // Without this, macOS slows timers of background apps and the fade turns into steps.
+    _fadeActivity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"Fading screen brightness"];
+    _fadeTimer = [NSTimer scheduledTimerWithTimeInterval:FADE_TICK repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        if ([self macChangedOutside] > 0) {
+            [self stopFade];
+            return;
+        }
+        // A monitor can show its limit during the fade, and a target out of reach would never end it.
+        double target = [self reachable:self->_fadeTarget];
+        double left = log2(target / self.nits);
+        double step = FADE_TICK / FADE_SECONDS_PER_DOUBLING;
+        if (fabs(left) <= step) {
+            [self stopFade];
+            [self changeNits:target];
+            return;
+        }
+        [self changeNits:self.nits * exp2(clamp(left, -step, step))];
+    }];
+}
+
+- (void)setAutoOn:(BOOL)on {
+    _state[@"auto"] = @(on);
+    [self save];
+    [self stopFade];
+    _watch = (RoomWatch){0, 0};
+    if (on && _matching && _lux >= 0) {
+        [self fadeTo:[self reachable:[self nitsForRoom:_lux]]];
+    }
+    NSLog(@"auto %@", on ? @"on" : @"off");
+    [self announce];
+}
+
+- (void)pretendLux:(double)lux {
+    _pretendLux = lux;
+    NSLog(lux >= 0 ? @"pretending %.0f lux" : @"back to the real sensor", lux);
+}
+
+// -- Changes by hand
+
+- (void)setAllNits:(double)nits {
+    [self stopFade];
+    _watch = (RoomWatch){0, 0};
+    double wanted = [self reachable:nits];
+    // With Auto on, this teaches the night or day brightness, whichever is nearer to the room now.
+    if (self.autoOn && _lux >= 0) {
+        double night = log2([_state[@"night"] doubleValue]);
+        double day = log2([_state[@"day"] doubleValue]);
+        solve_ends(&night, &day, room_level(_lux), log2(wanted), log2(LOWEST_NITS), log2(MAC_NITS));
+        // A dark room never gets more light than a lit one.
+        if (night > day) {
+            night = log2(wanted);
+            day = night;
+        }
+        _state[@"night"] = @(exp2(night));
+        _state[@"day"] = @(exp2(day));
+    }
+    [self changeNits:wanted];
+}
+
+- (void)setNits:(double)nits forScreen:(NSString *)name {
+    NSMutableDictionary *entry = [self entryFor:name];
+    NSString *kind = entry[@"kind"];
+    if (entry == nil) {
+        return;
+    }
+    double most = [entry[@"most"] doubleValue];
+    double wanted = clamp(nits, light_of(kind, most, lowest_value(kind)), [self mostNitsOf:name]);
+    double night = [entry[@"night"] doubleValue];
+    double day = [entry[@"day"] doubleValue];
+    solve_ends(&night, &day, hand_level(self.nits), log2(wanted / self.nits), -4, 4);
+    entry[@"night"] = @(night);
+    entry[@"day"] = @(day);
+    [self finishChange:name];
+}
+
+- (void)setPercent:(double)percent forScreen:(NSString *)name {
+    NSDictionary *entry = [self entryFor:name];
+    NSString *kind = entry[@"kind"];
+    double value = percent / 100;
+    if ([kind isEqualToString:@"ddc"]) {
+        value = percent;
+    } else if ([kind isEqualToString:@"mac"]) {
+        value = pow(percent / 100, SCREEN_GAMMA);
+    }
+    [self setNits:light_of(kind, [entry[@"most"] doubleValue], value) forScreen:name];
+}
+
+- (void)setWarmth:(NSInteger)warmth forScreen:(NSString *)name {
+    [self entryFor:name][@"warmth"] = @((int)clamp(warmth, -15, 15));
+    [self finishChange:name];
+}
+
+- (void)setAutomatically:(NSString *)name {
+    NSMutableDictionary *entry = [self entryFor:name];
+    NSScreen *screen = [self screenNamed:name];
+    if (!_matching || screen == nil) {
+        return;
+    }
+    NSLog(@"auto set: %@", name);
+    entry[@"night"] = @0.0;
+    entry[@"day"] = @0.0;
+    entry[@"warmth"] = entry[@"autoWarmth"];
+    [_applied removeObjectForKey:@(screen_id(screen))];
+    [_problems removeObjectForKey:name];
+    [_limits removeObjectForKey:name];
+    if (is_mac(screen)) {
+        [self holdMac:screen];
+        [self finishChange:name];
+    } else {
+        [self readMonitor:screen then:^{ [self finishChange:name]; }];
+        [self announce];
+    }
+}
+
+- (void)finishChange:(NSString *)name {
+    NSScreen *screen = [self screenNamed:name];
+    if (screen != nil) {
+        [self applyScreen:screen];
+    }
+    [self saveSoon];
+    [self announce];
+}
+
+// -- Life cycle
+
+- (void)start {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        (void)note;
+        // Also sent for changes that leave the screens as they are, such as a moved Dock.
+        if (![self.layout isEqualToString:self->_layout]) {
+            [self findScreensAfter:3];
+        }
+        [self announce];
+    }];
+    // macOS drops custom color tables while screens sleep.
+    for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification]) {
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            (void)note;
+            [self findScreensAfter:2];
+        }];
+    }
+    [self findScreens];
+    NSTimer *sampler = [NSTimer scheduledTimerWithTimeInterval:SAMPLE_SECONDS repeats:YES block:^(NSTimer *t) { (void)t; [self sampleRoom]; }];
+    sampler.tolerance = 0.5;
+}
+
+// Screens blink off and on while plugging or waking, so let them settle first.
+- (void)findScreensAfter:(double)seconds {
+    [_settleTimer invalidate];
+    _settleTimer = [NSTimer scheduledTimerWithTimeInterval:seconds repeats:NO block:^(NSTimer *t) { (void)t; [self findScreens]; }];
+}
+
+- (void)stop:(void (^)(void))done {
+    [self stopFade];
+    [_settleTimer invalidate];
+    _matching = NO;
+    CGDisplayRestoreColorSyncSettings();
+    [self releaseMac];
+    for (NSScreen *screen in NSScreen.screens) {
+        NSMutableDictionary *entry = [self entryFor:screen.localizedName];
+        if ([entry[@"kind"] isEqualToString:@"ddc"] && [entry[@"held"] boolValue]) {
+            [self send:screen.localizedName percent:[entry[@"before"] intValue]];
+        }
+    }
+    [self waitForMonitors:50 then:done];
+}
+
+// Waits up to 5 s for the monitors to confirm, then marks the confirmed ones as given back.
+- (void)waitForMonitors:(int)tries then:(void (^)(void))done {
+    if (_wanted.count > 0 && tries > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{ [self waitForMonitors:tries - 1 then:done]; });
+        return;
+    }
+    for (NSScreen *screen in NSScreen.screens) {
+        NSMutableDictionary *entry = [self entryFor:screen.localizedName];
+        if ([entry[@"kind"] isEqualToString:@"ddc"] && [_confirmed[screen.localizedName] isEqual:entry[@"before"]]) {
+            entry[@"held"] = @NO;
+            NSLog(@"%@ back to %@%%", screen.localizedName, entry[@"before"]);
+        }
+    }
+    [self save];
+    done();
+}
+
+// -- Self-check
+
++ (int)selfcheck {
+    __block int failed = 0;
+#define CHECK(condition) if (!(condition)) { fprintf(stderr, "FAILED: %s (line %d)\n", #condition, __LINE__); failed++; }
+    CHECK(fabs(nits_for_room(0, 50, 140) - 50) < 0.01);
+    CHECK(fabs(nits_for_room(DARK_LUX, 50, 140) - 50) < 0.01);
+    CHECK(fabs(nits_for_room(LIT_LUX, 50, 140) - 140) < 0.01);
+    CHECK(nits_for_room(100, 50, 140) > nits_for_room(50, 50, 140));
+    CHECK(nits_for_room(1000, 50, 140) > 140);
+
+    for (NSString *kind in @[@"mac", @"ddc", @"software"]) {
+        double most = 350;
+        double least = light_of(kind, most, lowest_value(kind));
+        CHECK(fabs(light_of(kind, most, highest_value(kind)) - most) < 0.01);
+        for (double nits = least; nits <= most; nits += 5) {
+            CHECK(fabs(light_of(kind, most, value_for(kind, most, nits)) - nits) < 0.01);
+        }
+        CHECK(value_for(kind, most, 5000) == highest_value(kind));
+        CHECK(value_for(kind, most, 0.001) == lowest_value(kind));
+    }
+
+    double levels[] = {0, 0.2, 0.5, 0.6, 0.9, 1, 1.4};
+    for (int i = 0; i < 7; i++) {
+        for (double wanted = 20; wanted <= 80; wanted += 5) {
+            double low = 40, high = 60;
+            solve_ends(&low, &high, levels[i], wanted, 0, 100);
+            CHECK(fabs(between(low, high, levels[i]) - wanted) < 0.001);
+        }
+    }
+
+    double nits = DAY_NITS;
+    CHECK(changes_for(^(double s) { return 255 + 25 * sin(s); }, 3600, &nits) == 0);
+    CHECK(changes_for(^(double s) { return s >= 60 && s < 66 ? 5.0 : 255.0; }, 600, &nits) == 0);
+    CHECK(changes_for(^(double s) { return fmod(s, 8) < 4 ? 15.0 : 255.0; }, 600, &nits) == 0);
+    CHECK(changes_for(^(double s) { return fmod(s, 90) < 45 ? 255.0 : 170.0; }, 3600, &nits) == 0);
+    CHECK(changes_for(^(double s) { return s < 60 ? 255.0 : 15.0; }, 72, &nits) == 1);
+    CHECK(fabs(nits - nits_for_room(15, NIGHT_NITS, DAY_NITS)) < 0.01);
+    nits = DAY_NITS;
+    int dusk = changes_for(^(double s) { return 255 * pow(10.0 / 255, s / 7200); }, 7200, &nits);
+    CHECK(dusk >= 3 && dusk <= 12);
+#undef CHECK
+    printf(failed ? "selfcheck: %d FAILED\n" : "selfcheck ok\n", failed);
+    return failed ? 1 : 0;
+}
+@end
