@@ -277,41 +277,114 @@ static NSString *picture_of(NSScreen *screen) {
     return hertz > 0 ? [text stringByAppendingFormat:@", %.0f Hz", hertz] : text;
 }
 
-// Runs the ddc helper (about 0.3 s, never on the main thread). Percent after the call, or -1 without an answer.
-static int run_ddc(NSString *name, int percent, int most, int *reported_most) {
+// Runs the ddc helper (0.2 s, its list 2 s), so never on the main thread. nil when it cannot start.
+static NSString *run_ddc(NSString *name, NSArray<NSString *> *request) {
     NSTask *task = [[NSTask alloc] init];
     NSString *folder = NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent;
     task.executableURL = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"ddc"]];
-    NSString *raw = @((int)lround(percent * most / 100.0)).stringValue;
-    task.arguments = percent < 0 ? @[name, @"10"] : @[name, @"10", raw];
+    task.arguments = [@[name] arrayByAddingObjectsFromArray:request];
     NSPipe *pipe = [NSPipe pipe];
     task.standardOutput = pipe;
     if (![task launchAndReturnError:nil]) {
-        return -1;
+        return nil;
     }
     NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
     [task waitUntilExit];
-    BOOL ok = task.terminationStatus == 0;
-    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (percent >= 0) {
-        NSRange kept = [text rangeOfString:@"read back "];
-        int value = kept.location == NSNotFound ? -1 : [text substringFromIndex:NSMaxRange(kept)].intValue;
-        return ok ? percent : value < 0 ? -1 : (int)lround(100.0 * value / most);
-    }
-    if (!ok) {
-        return -1;
-    }
-    NSRange current = [text rangeOfString:@"current="];
-    NSRange maximum = [text rangeOfString:@"max="];
-    if (current.location == NSNotFound || maximum.location == NSNotFound) {
-        return -1;
-    }
-    *reported_most = [text substringFromIndex:NSMaxRange(maximum)].intValue;
-    if (*reported_most <= 0) {
-        return -1;
-    }
-    return (int)lround(100.0 * [text substringFromIndex:NSMaxRange(current)].intValue / *reported_most);
+    return [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
 }
+
+// The number after a word in the helper's answer, or -1 without one.
+static int number_after(NSString *word, NSString *answer) {
+    NSRange place = [answer rangeOfString:word];
+    return answer == nil || place.location == NSNotFound ? -1 : [answer substringFromIndex:NSMaxRange(place)].intValue;
+}
+
+static int percent_of(int value, int most) {
+    return value < 0 || most <= 0 ? -1 : (int)lround(100.0 * value / most);
+}
+
+// Percent the monitor keeps after being asked for `percent`, or -1 without an answer.
+static int send_brightness(NSString *name, int percent, int most) {
+    int value = (int)lround(percent * most / 100.0);
+    int kept = number_after(@"read back ", run_ddc(name, @[@"10", @(value).stringValue]));
+    return kept == value ? percent : percent_of(kept, most);
+}
+
+// -- Settings a monitor keeps itself, by hex VCP code
+
+// Code, title and named values. Auto Set puts them back in this order, because a mode can move those below it.
+static NSArray<NSArray *> *known_options(void) {
+    return @[
+        @[@"DC", @"Picture mode", @{@0: @"Standard", @1: @"Productivity", @2: @"Mixed", @3: @"Movie", @4: @"User", @5: @"Games", @6: @"Sports", @7: @"Professional", @8: @"Standard, less power", @9: @"Standard, low power"}],
+        @[@"14", @"Color", @{@1: @"sRGB", @2: @"Native", @3: @"4000 K", @4: @"5000 K", @5: @"6500 K", @6: @"7500 K", @7: @"8200 K", @8: @"9300 K", @9: @"10000 K", @10: @"11500 K", @11: @"User 1", @12: @"User 2", @13: @"User 3"}],
+        @[@"16", @"Red"],
+        @[@"18", @"Green"],
+        @[@"1A", @"Blue"],
+        @[@"12", @"Contrast"],
+        @[@"87", @"Sharpness"],
+    ];
+}
+
+// "vcp(10 14(01 05))" becomes {10: [], 14: [1, 5]}.
+static NSDictionary<NSString *, NSArray<NSNumber *> *> *offers_in(NSString *list) {
+    NSMutableDictionary *offers = [NSMutableDictionary dictionary];
+    NSRange start = [list rangeOfString:@"vcp(" options:NSCaseInsensitiveSearch];
+    if (list == nil || start.location == NSNotFound) {
+        return offers;
+    }
+    NSScanner *scanner = [NSScanner scannerWithString:[list substringFromIndex:NSMaxRange(start)]];
+    NSMutableArray *values = nil;
+    BOOL inside = NO;
+    unsigned number = 0;
+    while (YES) {
+        if ([scanner scanHexInt:&number]) {
+            if (inside) {
+                [values addObject:@(number)];
+            } else {
+                values = [NSMutableArray array];
+                offers[[NSString stringWithFormat:@"%02X", number]] = values;
+            }
+        } else if ([scanner scanString:inside ? @")" : @"(" intoString:nil]) {
+            inside = !inside;
+        } else {
+            return offers;
+        }
+    }
+}
+
+// Value and maximum by code, for everything known that the monitor lists and answers.
+static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSString *name, NSDictionary *offers) {
+    NSMutableDictionary *found = [NSMutableDictionary dictionary];
+    for (NSArray *known in known_options()) {
+        NSString *code = known[0];
+        if (offers[code] == nil) {
+            continue;
+        }
+        NSString *answer = run_ddc(name, @[code]);
+        int value = number_after(@"current=", answer);
+        int most = number_after(@"max=", answer);
+        if (value >= 0 && most > 0) {
+            found[code] = @[@(value), @(most)];
+        }
+    }
+    return found;
+}
+
+@interface DMOption ()
+@property (readwrite) NSString *code;
+@property (readwrite) NSString *title;
+@property (readwrite) NSInteger value;
+@property (readwrite) NSInteger most;
+@property (readwrite) NSInteger step;
+@property (readwrite, nullable) NSArray<NSNumber *> *choices;
+@property (readwrite, nullable) NSNumber *before;
+@property (nullable) NSDictionary<NSNumber *, NSString *> *names;
+@end
+@implementation DMOption
+- (NSString *)nameOf:(NSNumber *)value {
+    return self.names[value] ?: value.stringValue;
+}
+@end
 
 @interface DMScreen ()
 @property (readwrite) CGDirectDisplayID displayID;
@@ -329,6 +402,8 @@ static int run_ddc(NSString *name, int percent, int most, int *reported_most) {
 @property (readwrite) double percent;
 @property (readwrite) double lowestPercent;
 @property (readwrite) NSInteger warmth;
+@property (readwrite) BOOL trueTone;
+@property (readwrite, nullable) NSArray<DMOption *> *options;
 @end
 @implementation DMScreen
 @end
@@ -358,6 +433,12 @@ static int run_ddc(NSString *name, int percent, int most, int *reported_most) {
     NSMutableDictionary<NSString *, NSNumber *> *_limits;
     NSMutableDictionary<NSString *, NSString *> *_connections;
     NSMutableSet<NSString *> *_reading;
+    // Monitors whose own slider was moved, until they answer.
+    NSMutableSet<NSString *> *_byHand;
+    // By monitor name, then code: values it offers, value and maximum last read back, value still to send.
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, NSArray<NSNumber *> *> *> *_offers;
+    NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *> *_options;
+    NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSNumber *> *> *_asked;
     // By display id: untouched color table, and the change now in effect.
     NSMutableDictionary<NSNumber *, NSArray<NSData *> *> *_tables;
     NSMutableDictionary<NSNumber *, NSString *> *_applied;
@@ -399,6 +480,10 @@ static NSString *state_path(void) {
     _limits = [NSMutableDictionary dictionary];
     _connections = [NSMutableDictionary dictionary];
     _reading = [NSMutableSet set];
+    _byHand = [NSMutableSet set];
+    _offers = [NSMutableDictionary dictionary];
+    _options = [NSMutableDictionary dictionary];
+    _asked = [NSMutableDictionary dictionary];
     _applied = [NSMutableDictionary dictionary];
     _queue = dispatch_queue_create("ddc", DISPATCH_QUEUE_SERIAL);
     NSData *data = [NSData dataWithContentsOfFile:state_path()];
@@ -406,7 +491,7 @@ static NSString *state_path(void) {
         _state = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:nil error:nil];
     }
     _state = _state ?: [NSMutableDictionary dictionary];
-    NSDictionary *defaults = @{@"auto": @YES, @"night": @(NIGHT_NITS), @"day": @(DAY_NITS), @"nits": @(DAY_NITS)};
+    NSDictionary *defaults = @{@"auto": @YES, @"night": @(NIGHT_NITS), @"day": @(DAY_NITS), @"nits": @(DAY_NITS), @"pace": @1};
     for (NSString *key in defaults) {
         _state[key] = _state[key] ?: defaults[key];
     }
@@ -444,6 +529,16 @@ static NSString *state_path(void) {
     return [_state[@"nits"] doubleValue];
 }
 
+- (double)pace {
+    return [_state[@"pace"] doubleValue];
+}
+
+- (void)setPace:(double)pace {
+    _state[@"pace"] = @(clamp(pace, 0.5, 2));
+    [self saveSoon];
+    [self announce];
+}
+
 // -- Screens. In a saved entry, night and day are hand corrections in doublings, held means still to be put back.
 
 - (NSMutableDictionary *)entryFor:(NSString *)name {
@@ -473,9 +568,13 @@ static double hand_level(double nits) {
     return clamp(log(nits / NIGHT_NITS) / log(DAY_NITS / NIGHT_NITS), 0, 1);
 }
 
+// What a screen shows when all are set to `nits`, its hand correction included.
+static double with_hand(NSDictionary *entry, double nits) {
+    return nits * exp2(between([entry[@"night"] doubleValue], [entry[@"day"] doubleValue], hand_level(nits)));
+}
+
 - (double)nitsFor:(NSDictionary *)entry {
-    double hand = between([entry[@"night"] doubleValue], [entry[@"day"] doubleValue], hand_level(self.nits));
-    return self.nits * exp2(hand);
+    return with_hand(entry, self.nits);
 }
 
 - (double)valueFor:(NSDictionary *)entry {
@@ -498,16 +597,23 @@ static double hand_level(double nits) {
     double ceiling = MAC_NITS;
     for (NSScreen *screen in NSScreen.screens) {
         NSDictionary *entry = [self entryFor:screen.localizedName];
-        if (entry == nil) {
+        double most = [self mostNitsOf:screen.localizedName] * 1.001;
+        if (entry == nil || with_hand(entry, ceiling) <= most) {
             continue;
         }
-        double most = [self mostNitsOf:screen.localizedName] / exp2([entry[@"day"] doubleValue]);
-        if (most < ceiling) {
-            ceiling = most;
-            *name = screen.localizedName;
+        // The hand correction changes with the light, so close in on the level this screen just reaches.
+        double low = LOWEST_NITS;
+        for (int i = 0; i < 20; i++) {
+            double middle = sqrt(low * ceiling);
+            if (with_hand(entry, middle) <= most) {
+                low = middle;
+            } else {
+                ceiling = middle;
+            }
         }
+        *name = screen.localizedName;
     }
-    return MAX(ceiling, LOWEST_NITS);
+    return ceiling;
 }
 
 - (double)highestNits {
@@ -569,6 +675,7 @@ static double hand_level(double nits) {
     // The meaning of macOS's own percent shifts with its auto-brightness, so the slider follows the light.
     view.percent = 100 * pow(linear, 1 / SCREEN_GAMMA);
     view.lowestPercent = 20;
+    view.trueTone = get_true_tone();
     view.setting = [NSString stringWithFormat:@"%.0f%%", slider * 100];
     if ([entry[@"held"] boolValue]) {
         view.before = [NSString stringWithFormat:@"%.0f%%", [entry[@"before"][@"slider"] doubleValue] * 100];
@@ -583,9 +690,12 @@ static double hand_level(double nits) {
         view.setting = [NSString stringWithFormat:@"%.0f%%", value * 100];
         return;
     }
+    view.options = [self optionsOf:view.name];
     view.percent = MAX(0, value);
-    if (_limits[view.name] != nil && view.problem == nil) {
-        view.problem = [NSString stringWithFormat:@"This monitor stops near %@%%. If it shows a power message, choose Yes there, then click Auto Set.", _limits[view.name]];
+    NSNumber *limit = _limits[view.name];
+    if (limit != nil && value > limit.intValue - 1) {
+        view.percent = limit.intValue;
+        view.problem = view.problem ?: [NSString stringWithFormat:@"This monitor stops near %@%%. If it asks about power use, choose Yes with its own buttons, then click Auto Set.", limit];
     }
     if ([entry[@"held"] boolValue]) {
         view.before = [NSString stringWithFormat:@"%@%%", entry[@"before"]];
@@ -624,7 +734,7 @@ static double hand_level(double nits) {
             dispatch_sync(dispatch_get_main_queue(), ^{ target = [self nextStep:name]; });
             int result = -1;
             for (int tries = 0; tries < DDC_TRIES && result != target; tries++) {
-                result = run_ddc(name, target, most, NULL);
+                result = send_brightness(name, target, most);
             }
             dispatch_sync(dispatch_get_main_queue(), ^{
                 BOOL last = result != target || self->_wanted[name].intValue == target;
@@ -646,6 +756,10 @@ static double hand_level(double nits) {
 }
 
 - (void)monitor:(NSString *)name answered:(int)result for:(int)target {
+    BOOL by_hand = [_byHand containsObject:name];
+    if (_wanted[name] == nil) {
+        [_byHand removeObject:name];
+    }
     if (result >= 0) {
         _confirmed[name] = @(result);
         [_problems removeObjectForKey:name];
@@ -654,7 +768,12 @@ static double hand_level(double nits) {
     if (result >= 50 && result < target) {
         NSLog(@"%@ refused %d%%, its limit is %d%%", name, target, result);
         _limits[name] = @(result);
-        [self changeNits:self.nits];
+        // Its own slider asked for too much, so only this monitor stops there. Otherwise all stop with it.
+        if (by_hand) {
+            [self setNits:[self mostNitsOf:name] forScreen:name];
+        } else {
+            [self changeNits:self.nits];
+        }
     } else if (result >= 0 && result != target) {
         NSLog(@"FAILED: %@ refused %d%%, stays at %d%%", name, target, result);
         _problems[name] = [NSString stringWithFormat:@"Refused the change and stays at %d%%.", result];
@@ -666,6 +785,153 @@ static double hand_level(double nits) {
             NSLog(@"FAILED: %@ is not responding", name);
         }
         [_confirmed removeObjectForKey:name];
+    }
+    [self announce];
+}
+
+// -- Monitor settings: changed only by hand or by Auto Set. The monitor stores them, so quitting leaves them.
+
+- (nullable NSArray<DMOption *> *)optionsOf:(NSString *)name {
+    NSDictionary *found = _options[name];
+    if (found == nil) {
+        return nil;
+    }
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSArray *known in known_options()) {
+        NSString *code = known[0];
+        if (found[code] == nil) {
+            continue;
+        }
+        DMOption *option = [[DMOption alloc] init];
+        option.code = code;
+        option.title = known[1];
+        option.value = [(_asked[name][code] ?: found[code][0]) integerValue];
+        option.most = [found[code][1] integerValue];
+        NSNumber *before = [self entryFor:name][@"options"][code];
+        option.before = [before isEqual:@(option.value)] ? nil : before;
+        // Monitors that count sharpness to 100 often accept only tens.
+        option.step = [code isEqualToString:@"87"] ? MAX(1, option.most / 10) : 0;
+        if (known.count > 2) {
+            option.names = known[2];
+            option.choices = [self choicesFor:option offered:_offers[name][code]];
+        }
+        [all addObject:option];
+    }
+    return all;
+}
+
+- (NSArray<NSNumber *> *)choicesFor:(DMOption *)option offered:(NSArray<NSNumber *> *)offered {
+    NSMutableArray *choices = [NSMutableArray array];
+    for (NSNumber *value in offered) {
+        if (option.names[value] != nil) {
+            [choices addObject:value];
+        }
+    }
+    // The menu needs the current value, even one without a name.
+    if (![choices containsObject:@(option.value)]) {
+        [choices addObject:@(option.value)];
+    }
+    return choices;
+}
+
+- (void)readOptions:(NSString *)name {
+    NSDictionary *known = _offers[name];
+    dispatch_async(_queue, ^{
+        NSDictionary *offers = known ?: offers_in(run_ddc(name, @[@"list"]));
+        NSMutableDictionary *found = read_options(name, offers);
+        dispatch_async(dispatch_get_main_queue(), ^{ [self monitor:name offers:offers with:found]; });
+    });
+}
+
+- (void)monitor:(NSString *)name offers:(NSDictionary *)offers with:(NSMutableDictionary *)found {
+    _offers[name] = offers.count > 0 ? offers : nil;
+    _options[name] = found;
+    NSDictionary *before = [self entryFor:name][@"options"];
+    BOOL all_back = before != nil && _asked[name].count == 0;
+    for (NSString *code in before) {
+        all_back = all_back && [found[code][0] isEqual:before[code]];
+    }
+    if (all_back) {
+        [[self entryFor:name] removeObjectForKey:@"options"];
+        [self saveSoon];
+    }
+    [self announce];
+}
+
+- (void)setOption:(NSString *)code to:(NSInteger)value forScreen:(NSString *)name {
+    NSMutableDictionary *entry = [self entryFor:name];
+    NSDictionary *found = _options[name];
+    if (found[code] == nil) {
+        return;
+    }
+    if (entry[@"options"] == nil) {
+        NSMutableDictionary *before = [NSMutableDictionary dictionary];
+        for (NSString *each in found) {
+            before[each] = found[each][0];
+        }
+        entry[@"options"] = before;
+        // Saved before the first change, so Auto Set can undo all of them even after a crash.
+        if (![self save]) {
+            [entry removeObjectForKey:@"options"];
+            return;
+        }
+    }
+    [self ask:name for:@{code: @(value)}];
+    // A mode can bring its own brightness and its own limit.
+    NSScreen *screen = [self screenNamed:name];
+    if (screen != nil && [@[@"DC", @"14"] containsObject:code]) {
+        [_limits removeObjectForKey:name];
+        [self readMonitor:screen then:^{ [self applyScreen:screen]; }];
+    }
+}
+
+// Sends only the newest value of each setting, then reads them all again, because one can move others.
+- (void)ask:(NSString *)name for:(NSDictionary<NSString *, NSNumber *> *)values {
+    BOOL busy = _asked[name].count > 0;
+    _asked[name] = _asked[name] ?: [NSMutableDictionary dictionary];
+    [_asked[name] addEntriesFromDictionary:values];
+    [self announce];
+    if (busy || values.count == 0) {
+        return;
+    }
+    dispatch_async(_queue, ^{
+        __block NSString *code = nil;
+        __block NSNumber *value = nil;
+        dispatch_block_t next = ^{
+            code = [self nextAsked:name];
+            value = code ? self->_asked[name][code] : nil;
+        };
+        dispatch_sync(dispatch_get_main_queue(), next);
+        while (code != nil) {
+            int kept = number_after(@"read back ", run_ddc(name, @[code, value.stringValue]));
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                [self monitor:name kept:kept of:code asked:value];
+                next();
+            });
+        }
+    });
+    [self readOptions:name];
+}
+
+- (nullable NSString *)nextAsked:(NSString *)name {
+    for (NSArray *known in known_options()) {
+        if (_asked[name][known[0]] != nil) {
+            return known[0];
+        }
+    }
+    return nil;
+}
+
+- (void)monitor:(NSString *)name kept:(int)kept of:(NSString *)code asked:(NSNumber *)value {
+    if (kept >= 0 && _options[name][code] != nil) {
+        _options[name][code] = @[@(kept), _options[name][code][1]];
+    }
+    if (kept != value.intValue) {
+        NSLog(@"%@ setting %@: asked for %@, it keeps %d", name, code, value, kept);
+    }
+    // A newer value may have arrived meanwhile.
+    if ([_asked[name][code] isEqual:value]) {
+        [_asked[name] removeObjectForKey:code];
     }
     [self announce];
 }
@@ -788,7 +1054,7 @@ static double hand_level(double nits) {
             return NO;
         }
     }
-    set_true_tone(NO);
+    set_true_tone([entry[@"trueTone"] boolValue]);
     if (set_auto(mac, false) != 0) {
         NSLog(@"FAILED: cannot pause macOS auto-brightness");
     }
@@ -819,8 +1085,9 @@ static double hand_level(double nits) {
     NSString *name = screen.localizedName;
     [_reading addObject:name];
     dispatch_async(_queue, ^{
-        int most = 0;
-        int percent = run_ddc(name, -1, 100, &most);
+        NSString *answer = run_ddc(name, @[@"10"]);
+        int most = number_after(@"max=", answer);
+        int percent = percent_of(number_after(@"current=", answer), most);
         dispatch_async(dispatch_get_main_queue(), ^{
             [self->_reading removeObject:name];
             [self monitor:name reads:percent steps:most];
@@ -852,6 +1119,9 @@ static double hand_level(double nits) {
     // A refusal stays true while the monitor keeps its old value.
     if (![_confirmed[name] isEqual:@(percent)]) {
         [_problems removeObjectForKey:name];
+    }
+    if (_limits[name] != nil && percent > _limits[name].intValue) {
+        [_limits removeObjectForKey:name];
     }
     entry[@"steps"] = @(steps);
     _confirmed[name] = @(percent);
@@ -890,6 +1160,10 @@ static double hand_level(double nits) {
         }
     }
     [self stopFade];
+    // Same screens after a sleep: asking a limited monitor for more again would only repeat its power message.
+    if (![self.layout isEqualToString:_layout]) {
+        [_limits removeAllObjects];
+    }
     _layout = self.layout;
     _watch = (RoomWatch){0, 0};
     _readings.count = 0;
@@ -897,7 +1171,6 @@ static double hand_level(double nits) {
     [_connections removeAllObjects];
     [_confirmed removeAllObjects];
     [_problems removeAllObjects];
-    [_limits removeAllObjects];
     [self readRoom];
     if (!external) {
         _matching = NO;
@@ -970,7 +1243,7 @@ static double hand_level(double nits) {
         _watch = (RoomWatch){0, 0};
     } else {
         double wanted = [self reachable:[self nitsForRoom:_lux]];
-        if (room_changed(&_watch, self.nits, wanted, seconds)) {
+        if (room_changed(&_watch, self.nits, wanted, seconds / self.pace)) {
             [self fadeTo:wanted];
         }
     }
@@ -1070,7 +1343,7 @@ static double hand_level(double nits) {
         // A monitor can show its limit during the fade, and a target out of reach would never end it.
         double target = [self reachable:self->_fadeTarget];
         double left = log2(target / self.nits);
-        double step = FADE_TICK / FADE_SECONDS_PER_DOUBLING;
+        double step = FADE_TICK / FADE_SECONDS_PER_DOUBLING / self.pace;
         if (fabs(left) <= step) {
             [self stopFade];
             [self changeNits:target];
@@ -1133,6 +1406,9 @@ static double hand_level(double nits) {
     entry[@"night"] = @(night);
     entry[@"day"] = @(day);
     [self finishChange:name];
+    if (_wanted[name] != nil) {
+        [_byHand addObject:name];
+    }
 }
 
 - (void)setPercent:(double)percent forScreen:(NSString *)name {
@@ -1152,6 +1428,24 @@ static double hand_level(double nits) {
     [self finishChange:name];
 }
 
+- (void)setTrueTone:(BOOL)on {
+    [self entryFor:[self macScreen].localizedName][@"trueTone"] = @(on);
+    set_true_tone(on);
+    [self saveSoon];
+    [self announce];
+}
+
+// The recommended match for the room now: forgets what was learned and what was set by hand.
+- (void)setAllAutomatically {
+    [self stopFade];
+    _watch = (RoomWatch){0, 0};
+    [_state addEntriesFromDictionary:@{@"auto": @YES, @"night": @(NIGHT_NITS), @"day": @(DAY_NITS), @"pace": @1}];
+    for (NSScreen *screen in NSScreen.screens) {
+        [self setAutomatically:screen.localizedName];
+    }
+    [self matchRoomNow];
+}
+
 - (void)setAutomatically:(NSString *)name {
     NSMutableDictionary *entry = [self entryFor:name];
     NSScreen *screen = [self screenNamed:name];
@@ -1162,9 +1456,11 @@ static double hand_level(double nits) {
     entry[@"night"] = @0.0;
     entry[@"day"] = @0.0;
     entry[@"warmth"] = entry[@"autoWarmth"];
+    entry[@"trueTone"] = @NO;
     [_applied removeObjectForKey:@(screen_id(screen))];
     [_problems removeObjectForKey:name];
     [_limits removeObjectForKey:name];
+    [self ask:name for:entry[@"options"] ?: @{}];
     if (is_mac(screen)) {
         [self holdMac:screen];
         [self finishChange:name];
@@ -1286,6 +1582,14 @@ static double hand_level(double nits) {
     nits = DAY_NITS;
     int dusk = changes_for(^(double s) { return 255 * pow(10.0 / 255, s / 7200); }, 7200, &nits);
     CHECK(dusk >= 3 && dusk <= 12);
+
+    NSDictionary *offers = offers_in(@"(prot(monitor)type(LCD)vcp(02 10 14(01 05 0B) 60(1B 11 ) DC(00 03 ) DF)mccs_ver(2.1))");
+    CHECK(offers.count == 6);
+    CHECK([offers[@"14"] isEqual:(@[@1, @5, @11])]);
+    CHECK([offers[@"DC"] isEqual:(@[@0, @3])]);
+    CHECK([offers[@"10"] isEqual:@[]]);
+    CHECK(offers_in(@"no list").count == 0 && offers_in(nil).count == 0);
+    CHECK(number_after(@"max=", @"current=30 max=100") == 100 && number_after(@"max=", nil) == -1);
 #undef CHECK
     printf(failed ? "selfcheck: %d FAILED\n" : "selfcheck ok\n", failed);
     return failed ? 1 : 0;

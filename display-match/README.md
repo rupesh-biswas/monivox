@@ -6,6 +6,7 @@ A Mac app that keeps a MacBook screen and its external monitors at the same brig
 - **Few, slow changes.** A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.
 - **It shows what it found.** For each screen: how it is connected, how it is controlled, what it was set to and what it was before.
 - **Auto Set** on each screen detects it again and matches it to the others. The sliders change it by hand, and Auto Brightness learns from that.
+- **More options when you want them.** See below. **Auto Set All** is the way back to the recommended match.
 - **Your settings come back.** Unplug the monitors, and the MacBook returns to its own settings, macOS auto-brightness and True Tone included. Quit, and every connected monitor returns to its earlier brightness too.
 
 ## Install
@@ -20,7 +21,7 @@ cd monivox/display-match
 
 It starts in the background now and at every login. Open the window from Spotlight or from the sun in the menu bar.
 
-Uninstall with `./install.sh uninstall`.
+Uninstall with `./install.sh uninstall`. If you changed anything under Monitor Settings, click **Auto Set All** first: the monitor keeps those changes otherwise.
 
 ## Match once by eye
 
@@ -28,18 +29,29 @@ Monitors do not report how bright they really are, so the first match is an esti
 
 ## How each screen is controlled
 
-| Screen | Brightness | Warmth |
-|---|---|---|
-| MacBook | Backlight | Color table |
-| Monitor that answers DDC/CI | Backlight, over DDC/CI | Color table |
-| Any other monitor | Color table, so it can only be dimmed | Color table |
+| Screen | Brightness | Warmth | More options |
+|---|---|---|---|
+| MacBook | Backlight | Color table | True Tone |
+| Monitor that answers DDC/CI | Backlight, over DDC/CI | Color table | Monitor Settings |
+| Any other monitor | Color table, so it can only be dimmed | Color table | None |
 
 The weakest screen sets the limit: the others never outshine it.
+
+- **Monitor Settings** offers what the monitor itself lists: picture mode, color, red, green, blue, contrast and sharpness. The app reads each value back, shows what it was before, and matches the brightness again if a picture mode changed it. The monitor stores these itself, so they stay after you quit, until Auto Set puts them back.
+- **Follow light changes** makes Auto Brightness react slowly, normally or quickly.
+- **True Tone** is off while matching, because the other screens cannot follow it. Switch it on if you prefer it to the match.
+- Resolution, refresh rate, color profile and Night Shift stay in macOS. **Open Display Settings** takes you there.
+- The app never changes a monitor's input, power or volume. For volume there is [Monivox](../README.md).
+
+## A monitor that stops at about 75%
+
+Some monitors refuse to go brighter when a computer asks. A Dell S2725QC stops at 75%. The likely reason is in its manual: the first time the brightness goes above the default level, the monitor asks whether to use more power, with "No" preselected. EU rules ask for such a question (Regulation (EU) 2019/2021, Annex II). An app cannot answer it.
+
+Raise the brightness once with the monitor's own buttons, choose "Yes", then click **Auto Set**. The manual says the question does not come back the next time. Until then the app matches the other screens to what the monitor accepts.
 
 ## Limits
 
 - With the lid closed the light sensor is covered, so brightness stays where it is.
-- Some monitors refuse high brightness, for example until you confirm a power message on them. The app then matches the other screens to what the monitor accepts.
 - Two monitors with the same name share one saved setting.
 - Do not run it next to another app that changes brightness or color tables, such as f.lux, Lunar or MonitorControl.
 - It uses private macOS APIs (`DisplayServices`, `CoreBrightness`, `IOAVService`, the light sensor), which a macOS update can break. Problems show in the window and in `~/Library/Logs/displaymatch.log`.

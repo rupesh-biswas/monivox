@@ -2,6 +2,7 @@
 import SwiftUI
 
 let menuBarIconKey = "menuBarIcon"
+let displaySettings = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension")!
 
 extension DMScreen: Identifiable {
     public var id: UInt32 { displayID }
@@ -10,6 +11,8 @@ extension DMScreen: Identifiable {
 @MainActor
 final class Model: ObservableObject {
     let engine = DMEngine.shared
+    // Monitors whose settings are unfolded.
+    @Published var unfolded: Set<String> = []
 
     init() {
         NotificationCenter.default.addObserver(forName: DMEngine.changed, object: nil, queue: nil) { [weak self] _ in
@@ -19,6 +22,10 @@ final class Model: ObservableObject {
 
     var auto: Binding<Bool> {
         Binding { self.engine.autoOn } set: { self.engine.autoOn = $0 }
+    }
+
+    var pace: Binding<Double> {
+        Binding { self.engine.pace } set: { self.engine.pace = $0 }
     }
 
     // Eyes judge light in ratios, so the slider moves in doublings.
@@ -97,13 +104,25 @@ struct MainView: View {
                 LabeledContent("Room light", value: model.room)
                 if model.engine.matching {
                     LightSlider(title: "All screens", owner: nil, value: model.light, range: model.lightRange, percent: model.lightPercent)
+                    Picker("Follow light changes", selection: model.pace) {
+                        Text("Slowly").tag(2.0)
+                        Text("Normally").tag(1.0)
+                        Text("Quickly").tag(0.5)
+                    }
+                    .disabled(!model.engine.autoOn)
                 }
             } footer: {
                 Text(model.status)
             }
             Section("Detected Screens") {
                 Arrangement(screens: screens)
-                Text(model.summary(screens))
+                LabeledContent {
+                    Button("Auto Set All") { model.engine.setAllAutomatically() }
+                        .disabled(!model.engine.matching || screens.contains(where: \.busy))
+                        .help("Detect every screen again, turn on Auto Brightness and undo every change made by hand")
+                } label: {
+                    Text(model.summary(screens))
+                }
             }
             ForEach(screens) { screen in
                 ScreenSection(screen: screen, matching: model.engine.matching)
@@ -115,9 +134,15 @@ struct MainView: View {
                     Text("Compare by eye")
                     Text("Puts the same white page on every screen. Click a page to close them.")
                 }
+                LabeledContent {
+                    Button("Open Display Settings…") { NSWorkspace.shared.open(displaySettings) }
+                } label: {
+                    Text("More in macOS")
+                    Text("Resolution, refresh rate, color profile and Night Shift.")
+                }
                 Toggle("Show in menu bar", isOn: $menuBarIcon)
             } footer: {
-                Text("Quitting puts every screen back to its earlier setting.")
+                Text("Quitting puts every screen back to its earlier brightness and color. Monitor Settings stay as they are.")
             }
         }
         .formStyle(.grouped)
@@ -181,6 +206,7 @@ struct Arrangement: View {
 }
 
 struct ScreenSection: View {
+    @EnvironmentObject private var model: Model
     let screen: DMScreen
     let matching: Bool
     private let engine = DMEngine.shared
@@ -214,6 +240,25 @@ struct ScreenSection: View {
                 warmthSlider
                     .accessibilityLabel(spoken("Warmth", screen.name))
                     .accessibilityValue("\(screen.warmth)")
+                if screen.builtIn {
+                    Toggle(isOn: trueTone) {
+                        Text("True Tone")
+                        Text("Shifts this Mac’s white with the light in the room. The other screens can’t follow that.")
+                    }
+                } else if !screen.softwareOnly {
+                    DisclosureGroup(isExpanded: unfolded) {
+                    } label: {
+                        // SwiftUI gives this group no press action, so VoiceOver could not open it.
+                        Text("Monitor Settings")
+                            .accessibilityLabel(spoken("Monitor Settings", screen.name))
+                            .accessibilityAction { unfolded.wrappedValue.toggle() }
+                            .onTapGesture { unfolded.wrappedValue.toggle() }
+                    }
+                    // Inside the group the form would draw these rows without lines and clip the first one.
+                    if unfolded.wrappedValue {
+                        MonitorSettings(screen: screen)
+                    }
+                }
             }
         }
     }
@@ -221,7 +266,7 @@ struct ScreenSection: View {
     private var control: String {
         if screen.builtIn {
             return matching
-                ? "Backlight control works. macOS auto-brightness and True Tone are off while matching."
+                ? "Backlight control works. macOS auto-brightness is off while matching."
                 : "Backlight control works"
         }
         if screen.busy {
@@ -249,6 +294,20 @@ struct ScreenSection: View {
         Binding { Double(screen.warmth) } set: { engine.setWarmth(Int($0.rounded()), forScreen: screen.name) }
     }
 
+    private var unfolded: Binding<Bool> {
+        Binding { model.unfolded.contains(screen.name) } set: { unfold in
+            if unfold {
+                model.unfolded.insert(screen.name)
+            } else {
+                model.unfolded.remove(screen.name)
+            }
+        }
+    }
+
+    private var trueTone: Binding<Bool> {
+        Binding { screen.trueTone } set: { engine.setTrueTone($0) }
+    }
+
     @ViewBuilder private var warmthSlider: some View {
         if #available(macOS 26, *) {
             Slider(value: warmth, in: -15...15, neutralValue: 0) {
@@ -270,6 +329,69 @@ struct ScreenSection: View {
     }
 }
 
+// What the monitor lists and answers itself. Read when the group opens, because that takes a few seconds.
+struct MonitorSettings: View {
+    let screen: DMScreen
+    private let engine = DMEngine.shared
+
+    var body: some View {
+        if let options = screen.options {
+            ForEach(options, id: \.code) { option in
+                if let choices = option.choices {
+                    Picker(selection: number(option)) {
+                        ForEach(choices, id: \.self) { Text(option.name(of: $0)).tag($0.doubleValue) }
+                    } label: {
+                        title(option)
+                    }
+                    .accessibilityLabel(spoken(option.title, screen.name))
+                } else {
+                    LabeledContent {
+                        slider(option)
+                            .accessibilityLabel(spoken(option.title, screen.name))
+                            .accessibilityValue("\(option.value)")
+                        Text("\(option.value)")
+                            .monospacedDigit()
+                            .frame(minWidth: 28, alignment: .trailing)
+                            .accessibilityHidden(true)
+                    } label: {
+                        title(option)
+                    }
+                }
+            }
+            if options.isEmpty {
+                Text("This monitor gave no answer. Close this group and open it again to retry.")
+            }
+        } else {
+            LabeledContent("Reading the monitor’s settings…") {
+                ProgressView().controlSize(.small)
+            }
+        }
+        Text("The monitor stores these itself, so they stay after you quit. Auto Set puts them back.")
+            .foregroundStyle(.secondary)
+            .onAppear { engine.readOptions(screen.name) }
+    }
+
+    @ViewBuilder private func title(_ option: DMOption) -> some View {
+        Text(option.title)
+        if let before = option.before {
+            Text("was \(option.name(of: before))")
+        }
+    }
+
+    @ViewBuilder private func slider(_ option: DMOption) -> some View {
+        let range = 0...Double(option.most)
+        if option.step > 0 {
+            Slider(value: number(option), in: range, step: Double(option.step))
+        } else {
+            Slider(value: number(option), in: range)
+        }
+    }
+
+    private func number(_ option: DMOption) -> Binding<Double> {
+        Binding { Double(option.value) } set: { engine.setOption(option.code, to: Int($0.rounded()), forScreen: screen.name) }
+    }
+}
+
 struct MenuContent: View {
     @EnvironmentObject private var model: Model
     @Environment(\.openWindow) private var openWindow
@@ -277,6 +399,8 @@ struct MenuContent: View {
     var body: some View {
         Text("Room Light: \(model.room)")
         Toggle("Auto Brightness", isOn: model.auto)
+        Button("Auto Set All") { model.engine.setAllAutomatically() }
+            .disabled(!model.engine.matching)
         Divider()
         Button("Open Display Match") {
             openWindow(id: "main")

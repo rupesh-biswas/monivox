@@ -2,7 +2,7 @@
 # Display Match installer.
 #   ./install.sh            build, install to ~/Applications, start now and at every login
 #   ./install.sh build      build only (build/Display Match.app)
-#   ./install.sh uninstall  put every screen back, stop and remove
+#   ./install.sh uninstall  put brightness and color back, stop and remove
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -85,7 +85,7 @@ uninstall_app() {
     stop_app
     rm -f "$AGENT"
     rm -rf "$APP"
-    echo "Removed $NAME. Your saved values stay in $DATA."
+    echo "Removed $NAME. Monitor Settings you changed stay on the monitor. Your saved values stay in $DATA."
 }
 
 case "${1:-install}" in
