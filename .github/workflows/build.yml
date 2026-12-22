@@ -80,9 +80,10 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" build/*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        run: dev/publish.sh "$TAG"
       - name: Install the published app with the line from the README
         run: |
           /bin/zsh -c "$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/install.sh")"
           installed="$(plutil -extract CFBundleShortVersionString raw ~/Applications/*.app/Contents/Info.plist)"
+          echo "The published app is v$installed."
           [ "v$installed" = "$TAG" ]

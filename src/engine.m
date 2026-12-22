@@ -581,7 +581,7 @@ static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSSt
 // -- Saved state
 
 static NSString *state_folder(void) {
-    NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Desklevel"];
+    NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/MoniVox"];
     [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
     return folder;
 }
@@ -1762,6 +1762,8 @@ static double with_hand(NSDictionary *entry, double nits) {
 + (int)selfcheck {
     __block int failed = 0;
 #define CHECK(condition) if (!(condition)) { fprintf(stderr, "FAILED: %s (line %d)\n", #condition, __LINE__); failed++; }
+    // Every macOS interface the app needs is there.
+    CHECK(load_apis());
     CHECK(fabs(nits_for_room(0, 50, 140) - 50) < 0.01);
     CHECK(fabs(nits_for_room(DARK_LUX, 50, 140) - 50) < 0.01);
     CHECK(fabs(nits_for_room(LIT_LUX, 50, 140) - 140) < 0.01);

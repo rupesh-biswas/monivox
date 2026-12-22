@@ -1,7 +1,7 @@
-// Volume keys for monitor speakers, and the desklevel command line tool.
+// Volume keys for monitor speakers, and the monivox command line tool.
 // macOS gives DisplayPort and HDMI audio no volume control; this sets the monitor's own
 // speaker volume over DDC/CI (VCP 0x62) instead.
-// Usage: desklevel | desklevel 40 | desklevel +5 | desklevel -5 | desklevel --keys [--ask] | desklevel --hud 40
+// Usage: monivox | monivox 40 | monivox +5 | monivox -5 | monivox --keys [--ask] | monivox --hud 40
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -383,7 +383,7 @@ static int run_key_listener(BOOL ask) {
     return 0;
 }
 
-// Visual check of the HUD without key permissions: desklevel --hud 40
+// Visual check of the HUD without key permissions: monivox --hud 40
 static int run_hud_preview(int volume) {
     char name[NAME_SIZE];
     NSString *display = monitor_output_name(name, sizeof(name)) ? @(name) : @"Monitor";
@@ -403,12 +403,12 @@ static int run_hud_preview(int volume) {
 static int run_cli(int argc, char **argv) {
     char name[NAME_SIZE];
     if (!monitor_output_name(name, sizeof(name))) {
-        fprintf(stderr, "desklevel: sound output is not a DisplayPort or HDMI monitor\n");
+        fprintf(stderr, "monivox: sound output is not a DisplayPort or HDMI monitor\n");
         return 1;
     }
     IOAVServiceRef service = find_display(name);
     if (service == NULL) {
-        fprintf(stderr, "desklevel: no DDC connection to %s (Apple Silicon only; some built-in HDMI ports block DDC)\n", name);
+        fprintf(stderr, "monivox: no DDC connection to %s (Apple Silicon only; some built-in HDMI ports block DDC)\n", name);
         return 1;
     }
     int current = 0;
@@ -416,7 +416,7 @@ static int run_cli(int argc, char **argv) {
     int status = read_value(service, VCP_VOLUME, &current, &maximum);
     if (status != 1) {
         const char *reason = status == -1 ? "reports speaker volume as unsupported" : "gave no valid DDC reply; is DDC/CI on in its menu?";
-        fprintf(stderr, "desklevel: %s %s\n", name, reason);
+        fprintf(stderr, "monivox: %s %s\n", name, reason);
         CFRelease(service);
         return status == -1 ? 3 : 2;
     }
@@ -432,7 +432,7 @@ static int run_cli(int argc, char **argv) {
     int ok = set_and_confirm(service, VCP_VOLUME, target, &confirmed);
     CFRelease(service);
     if (!ok) {
-        fprintf(stderr, "desklevel: wrote %d but %s reads back %d\n", target, name, confirmed);
+        fprintf(stderr, "monivox: wrote %d but %s reads back %d\n", target, name, confirmed);
         return 4;
     }
     printf("%s volume %d/%d (was %d)\n", name, confirmed, maximum, current);
@@ -447,9 +447,9 @@ int main(int argc, char **argv) {
         return run_hud_preview(atoi(argv[2]));
     }
     if (argc > 1 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
-        printf("usage: desklevel [VOLUME | +STEP | -STEP]   read or set the sound-output monitor's speaker volume\n"
-               "       desklevel --keys [--ask]            volume-key listener (the app starts it)\n"
-               "       desklevel --hud VOLUME              preview the on-screen level\n");
+        printf("usage: monivox [VOLUME | +STEP | -STEP]   read or set the sound-output monitor's speaker volume\n"
+               "       monivox --keys [--ask]            volume-key listener (the app starts it)\n"
+               "       monivox --hud VOLUME              preview the on-screen level\n");
         return 0;
     }
     return run_cli(argc, argv);

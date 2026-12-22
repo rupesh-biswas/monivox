@@ -1,6 +1,6 @@
-# <img src="docs/icon.png" width="44" align="absmiddle" alt=""> Desklevel
+# <img src="docs/icon.png" width="44" align="absmiddle" alt=""> MoniVox
 
-One Mac app for the screens and the sound on your desk.
+**External monitor and volume control for Mac.**
 
 It keeps a MacBook and its monitors at the same brightness and warmth, and follows the light in the room. Your eyes no longer readjust each time you look at another screen. It also chooses the speakers and the microphone, and gives monitor speakers the volume control that macOS leaves out.
 
@@ -12,11 +12,11 @@ Copy this line, paste it into Terminal and press Return:
 /bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)"
 ```
 
-Desklevel starts now and at every login. Open it from Spotlight or from the two screens in the menu bar. Run the same line again to update.
+MoniVox starts now and at every login. Open it from Spotlight or from the two screens in the menu bar. Run the same line again to update.
 
 - **It needs** a Mac with Apple silicon and macOS 26 or later.
 - **[The script](install.sh)** downloads the app that GitHub built from this source, checks its signature and puts it into your home folder. The app itself never uses the network.
-- **From Monivox or Display Match:** the same line replaces both, keeps your match and leaves the volume keys on. The command `monivox` is now `desklevel`.
+- **From version 0.1 or the `displaymatch` tool:** the same line replaces them and leaves the volume keys on. The app matches your screens anew.
 
 To remove it, open the lid, connect your monitors and click **Auto Set All Screens**, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness. Your match and the log stay in your Library folder.
 
@@ -61,18 +61,18 @@ Monitors do not report how bright they really are, so the first match is an esti
 </picture>
 
 - **Choose the speakers and the microphone** in the window or in the menu bar. It lists the same devices as macOS, monitors included.
-- **Volume for monitor speakers.** macOS greys out the volume while a monitor plays the sound. Desklevel sets the monitor's own speaker volume over the display cable.
+- **Volume for monitor speakers.** macOS greys out the volume while a monitor plays the sound. MoniVox sets the monitor's own speaker volume over the display cable.
 - **Volume Keys for Monitors** makes the volume up, down and mute keys work there too. With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
 - **On-screen level** in the macOS style: a glass capsule with the percentage at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
-- **Command line:** `~/.local/bin/desklevel` shows the monitor's volume. Add `40`, `+5` or `-5` to change it.
+- **Command line:** `~/.local/bin/monivox` shows the monitor's volume. Add `40`, `+5` or `-5` to change it.
 
 ### Why Accessibility
 
-Only the volume keys need a permission. Desklevel has to catch them before macOS does, which macOS allows only for apps that are switched on in System Settings > Privacy & Security > Accessibility. It subscribes only to media-key events (volume, mute, play and the like), never to ordinary keystrokes, and passes everything except the three volume keys straight through.
+Only the volume keys need a permission. MoniVox has to catch them before macOS does, which macOS allows only for apps that are switched on in System Settings > Privacy & Security > Accessibility. It subscribes only to media-key events (volume, mute, play and the like), never to ordinary keystrokes, and passes everything except the three volume keys straight through.
 
-**Switch Volume Keys for Monitors off before you take this permission away.** Developers [report](https://developer.apple.com/forums/thread/844416) that macOS can freeze keyboard and mouse when an app loses it while listening. Desklevel checks every two seconds and then stops listening, but that is not tested against the real freeze.
+**Switch Volume Keys for Monitors off before you take this permission away.** Developers [report](https://developer.apple.com/forums/thread/844416) that macOS can freeze keyboard and mouse when an app loses it while listening. MoniVox checks every two seconds and then stops listening, but that is not tested against the real freeze.
 
-macOS ties the permission to the app's signature. Every release has the same one, so an update keeps the permission. An app you build yourself does not: the installer then clears the old entry, and you switch it on once more.
+macOS ties the permission to the app's signature. Every release has the same one, so an update keeps the permission. An app you build yourself does not: the installer then clears the old entry, macOS asks again, and you switch it on once more.
 
 ## What works with which screen
 
@@ -93,10 +93,11 @@ DDC/CI is how a computer talks to a monitor over the display cable. Most monitor
 | What you see | What helps |
 |---|---|
 | A monitor can only be dimmed, or shows no volume | Turn on DDC/CI in the monitor's own menu. Some docks, adapters and built-in HDMI ports block it, so try USB-C or DisplayPort. |
-| The volume keys do nothing on a monitor | Switch on **Volume Keys for Monitors** in the Sound tab and allow Desklevel in Accessibility settings. |
+| The volume keys do nothing on a monitor | Switch on **Volume Keys for Monitors** in the Sound tab and allow MoniVox in Accessibility settings. |
+| They still do nothing, although MoniVox is allowed there | That entry belongs to an earlier copy. Switch the keys off, remove MoniVox from the list with the minus button, then switch the keys on again. |
 | A monitor stops at about 75% | See the next section. |
 | Zoom keeps its own microphone | Apps with their own sound settings keep the device chosen there. |
-| Anything else | `~/Library/Logs/Desklevel.log` says what the app tried. |
+| Anything else | `~/Library/Logs/MoniVox.log` says what the app tried. |
 
 ### A monitor that stops at about 75%
 
@@ -119,9 +120,9 @@ Swift, Objective-C and Apple's frameworks, no dependencies. Building needs Apple
 ```sh
 git clone https://github.com/rupesh-biswas/monivox.git
 cd monivox
-./install.sh build    # build/Desklevel.app; without "build" it also installs
-APP=build/Desklevel.app/Contents/MacOS/Desklevel
-$APP selfcheck        # light curve, waiting times, arranging and unit conversions
+./install.sh build    # build/MoniVox.app; without "build" it also installs
+APP=build/MoniVox.app/Contents/MacOS/MoniVox
+$APP selfcheck        # light curve, waiting times, arranging, units and the macOS interfaces
 $APP light 20         # the running app pretends the room has 20 lux
 $APP light off        # back to the real sensor
 ```
@@ -131,7 +132,7 @@ $APP light off        # back to the real sensor
 | `engine.m` | Screens: detecting, matching, fading, remembering |
 | `sound.m` | Speakers, microphones and volume |
 | `ddc.h`, `ddc.m` | Talking to a monitor over DDC/CI; every write is read back before it counts |
-| `volume-keys.m` | The volume keys, the on-screen level and the `desklevel` command |
+| `volume-keys.m` | The volume keys, the on-screen level and the `monivox` command |
 | `app.swift`, `window.swift`, `sound.swift` | The window and the menu bar |
 
 **To release,** raise the version in `src/Info.plist` and merge. GitHub [builds and signs the app](.github/workflows/build.yml), installs, updates and removes it on a fresh Mac, then publishes it. The signing key exists only as a secret of this repository.

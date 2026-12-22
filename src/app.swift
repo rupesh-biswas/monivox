@@ -18,7 +18,7 @@ enum Main {
         default:
             openLog()
             ready = DMEngine.shared.load()
-            DesklevelApp.main()
+            MoniVoxApp.main()
         }
     }
 
@@ -31,7 +31,7 @@ enum Main {
     }
 }
 
-struct DesklevelApp: App {
+struct MoniVoxApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @AppStorage(menuBarIconKey) private var menuBarIcon = true
     @Environment(\.openWindow) private var openWindow
@@ -79,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         engine.start()
-        VolumeKeys.shared.start()
+        VolumeKeys.shared.start(asking: true)
 
         signal(SIGTERM, SIG_IGN)
         stopRequest = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)

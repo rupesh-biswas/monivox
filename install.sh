@@ -1,22 +1,24 @@
 #!/bin/zsh
-# Desklevel installer. On its own it downloads the signed app, from a clone it builds the app:
+# MoniVox installer. On its own it downloads the signed app, from a clone it builds the app:
 #   ./install.sh            install to ~/Applications, start now and at every login
-#   ./install.sh build      build only (build/Desklevel.app)
+#   ./install.sh build      build only (build/MoniVox.app)
 #   ./install.sh uninstall  put brightness and color back, stop and remove
 set -euo pipefail
 
-NAME=Desklevel
+NAME=MoniVox
 # The command, the download and the repository.
-SLUG=desklevel
-# The ID of Monivox, which became this app, so macOS sees an update.
+SLUG=monivox
+# Never changes, so macOS sees an update.
 ID=io.github.rupesh-biswas.monivox
 OLD_ID=io.github.rupesh-biswas.displaymatch
-DOWNLOAD="https://github.com/rupesh-biswas/monivox/releases/latest/download/$SLUG.zip"
+DOWNLOAD="https://github.com/rupesh-biswas/$SLUG/releases/latest/download/$SLUG.zip"
 # SHA-1 of the certificate that signs every release. Only GitHub has the key.
 CERTIFICATE=
 MIN_MACOS=26.0
 MIN_SDK=26
 APP="$HOME/Applications/$NAME.app"
+# On most disks the same folder.
+FIRST_APP="$HOME/Applications/Monivox.app"
 AGENTS="$HOME/Library/LaunchAgents"
 LOG="$HOME/Library/Logs/$NAME.log"
 DATA="$HOME/Library/Application Support/$NAME"
@@ -88,37 +90,32 @@ build() {
 }
 
 # usage: stop_app <login agent> <program>. Asked to stop, the app first puts every screen back, which takes a few seconds.
+# -i, because the first version was Monivox.app: for most disks the same folder in other letters.
 stop_app() {
     launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
-    pkill -TERM -f "$2" || true
+    pkill -TERM -if "$2" || true
     local tries=100
-    while pgrep -qf "$2" && (( tries-- > 0 )); do
+    while pgrep -qif "$2" && (( tries-- > 0 )); do
         sleep 0.1
     done
-    pkill -KILL -f "$2" || true
+    pkill -KILL -if "$2" || true
 }
 
-stop_all() {
-    stop_app "$ID" "$HOME/Applications/Monivox.app/Contents/MacOS/monivox"
-    stop_app "$OLD_ID" "$HOME/Applications/Display Match.app/Contents/MacOS/DisplayMatch"
-    stop_app "$ID" "$APP/Contents/MacOS/$NAME"
-}
-
-# After stop_all: taking the permission from a running key listener can freeze all input.
+# After stop_app: taking the permission from a running key listener can freeze all input.
 # Before an app is deleted: macOS finds the permission only while an app with this ID exists.
 reset_permission() {
     tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
 }
 
-# Monivox and Display Match became this app, and the match that Display Match saved moves along.
-remove_old_apps() {
-    rm -rf "$HOME/Applications/Monivox.app" "$HOME/Applications/Display Match.app"
-    rm -f "$AGENTS/$OLD_ID.plist"
-    rm -f "$HOME/.local/bin/monivox" "$HOME/.local/bin/displaymatch" || true
-    local match="$HOME/Library/Application Support/displaymatch"
-    if [[ -d "$match" && ! -d "$DATA" ]]; then
-        mv "$match" "$DATA"
+# This command line tool came before the app. Its own "normal" gives auto-brightness and True Tone back.
+remove_displaymatch() {
+    local tool="$HOME/Library/Application Support/displaymatch/bin/displaymatch"
+    stop_app "$OLD_ID" "$tool"
+    if [[ -x "$tool" ]]; then
+        "$tool" normal >/dev/null 2>&1 || true
     fi
+    rm -f "$tool" "${tool:h}/ddc" "$AGENTS/$OLD_ID.plist"
+    rm -f "$HOME/.local/bin/displaymatch" || true
 }
 
 # usage: install_app <new app>
@@ -126,22 +123,23 @@ install_app() {
     mkdir -p "$HOME/Applications" "$AGENTS"
     [[ -w "$HOME/Applications" && -w "$AGENTS" ]] || fail "Cannot write to $HOME/Applications or $AGENTS. Nothing was changed."
     # macOS ties the permission to the signature. A new signature needs the switch turned on once more.
-    local before="$HOME/Applications/Monivox.app"
+    local before="$FIRST_APP"
     [[ -d "$APP" ]] && before="$APP"
     local new_signature=""
     if [[ -d "$before" && "$(designated_requirement "$before")" != "$(designated_requirement "$1")" ]]; then
         new_signature=1
     fi
-    if [[ -d "$HOME/Applications/Monivox.app" ]]; then
+    # The first version was nothing but the volume keys, so they stay on.
+    if [[ -d "$before" && ! -e "$before/Contents/MacOS/volume-keys" ]]; then
         defaults write "$ID" volumeKeys -bool true
     fi
-    stop_all
+    stop_app "$ID" "$APP/Contents/MacOS/$NAME"
+    remove_displaymatch
     if [[ -n "$new_signature" ]]; then
         reset_permission
         echo "New signature: if you use the volume keys, switch on $NAME in Accessibility settings again."
     fi
-    remove_old_apps
-    rm -rf "$APP"
+    rm -rf "$FIRST_APP" "$APP"
     # Moved, not copied, so Spotlight shows one app.
     mv "$1" "$APP"
     cat > "$AGENTS/$ID.plist" <<PLIST
@@ -167,17 +165,18 @@ PLIST
 }
 
 uninstall_app() {
-    stop_all
+    stop_app "$ID" "$APP/Contents/MacOS/$NAME"
+    remove_displaymatch
     reset_permission
-    remove_old_apps
     rm -f "$AGENTS/$ID.plist"
     rm -f "$CLI_LINK" || true
-    rm -rf "$APP"
+    rm -rf "$FIRST_APP" "$APP"
     echo "Removed $NAME. Monitor Settings you changed stay on the monitor. Your saved values stay in $DATA."
     echo "If the lid was closed, switch auto-brightness and True Tone on again in System Settings > Displays."
 }
 
 main() {
+    [[ "$(id -u)" != 0 ]] || fail "Run this without sudo. Nothing was changed."
     local task="${1:-install}"
     case "$task" in
         install|build) check_mac ;;

@@ -5,11 +5,11 @@
     <key>CFBundleIdentifier</key>
     <string>io.github.rupesh-biswas.monivox</string>
     <key>CFBundleName</key>
-    <string>Desklevel</string>
+    <string>MoniVox</string>
     <key>CFBundleDisplayName</key>
-    <string>Desklevel</string>
+    <string>MoniVox</string>
     <key>CFBundleExecutable</key>
-    <string>Desklevel</string>
+    <string>MoniVox</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>

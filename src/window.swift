@@ -1,7 +1,7 @@
 // What people see: the main window, the menu bar menu and the test cards.
 import SwiftUI
 
-let appName = "Desklevel"
+let appName = "MoniVox"
 let menuBarIconKey = "menuBarIcon"
 let displaySettings = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension")!
 
