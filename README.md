@@ -1,6 +1,4 @@
-<img src="docs/icon.png" width="96" align="right" alt="">
-
-# Desklevel
+# <img src="docs/icon.png" width="44" align="absmiddle" alt=""> Desklevel
 
 One Mac app for the screens and the sound on your desk.
 
