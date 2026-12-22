@@ -27,7 +27,8 @@ struct DesklevelApp: App {
     @AppStorage(menuBarIconKey) private var menuBarIcon = true
     @Environment(\.openWindow) private var openWindow
     // Not observed here: every change would rebuild the scenes and the main menu.
-    private let model = Model()
+    private let model = Model(forWindow: true)
+    private let menuModel = Model()
 
     var body: some Scene {
         let _ = delegate.showWindow = { openWindow(id: "main") }
@@ -45,7 +46,7 @@ struct DesklevelApp: App {
 
         MenuBarExtra(appName, systemImage: "display.2", isInserted: $menuBarIcon) {
             MenuContent()
-                .environmentObject(model)
+                .environmentObject(menuModel)
         }
     }
 }

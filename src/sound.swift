@@ -40,7 +40,9 @@ struct SoundView: View {
         .task {
             // A monitor's own buttons change its volume too, and only asking shows it.
             while !Task.isCancelled {
-                DMSound.speakers.refresh()
+                if windowSeen {
+                    DMSound.speakers.refresh()
+                }
                 try? await Task.sleep(for: .seconds(3))
             }
         }

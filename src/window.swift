@@ -9,6 +9,11 @@ extension DMScreen: Identifiable {
     public var id: UInt32 { displayID }
 }
 
+// A window that is closed or covered needs no work.
+@MainActor var windowSeen: Bool {
+    NSApp.windows.contains { $0.canBecomeMain && $0.occlusionState.contains(.visible) }
+}
+
 @MainActor
 final class Model: ObservableObject {
     let engine = DMEngine.shared
@@ -16,9 +21,16 @@ final class Model: ObservableObject {
     @Published var unfolded: Set<String> = []
     @Published var moveRefused = false
 
-    init() {
-        NotificationCenter.default.addObserver(forName: DMEngine.changed, object: nil, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.objectWillChange.send() }
+    // The menu must always be ready to open.
+    init(forWindow: Bool = false) {
+        for change in [DMEngine.changed, NSWindow.didChangeOcclusionStateNotification] {
+            NotificationCenter.default.addObserver(forName: change, object: nil, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if !forWindow || windowSeen {
+                        self?.objectWillChange.send()
+                    }
+                }
+            }
         }
     }
 
