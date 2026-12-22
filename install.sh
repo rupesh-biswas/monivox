@@ -11,7 +11,7 @@ NAME=Desklevel
 ID=io.github.rupesh-biswas.monivox
 OLD_ID=io.github.rupesh-biswas.displaymatch
 SOURCE="https://github.com/rupesh-biswas/monivox/archive/refs/heads/${BRANCH:-main}.tar.gz"
-MIN_MACOS=15.0
+MIN_MACOS=15.6
 MIN_SDK=26
 APP="$HOME/Applications/$NAME.app"
 AGENTS="$HOME/Library/LaunchAgents"
@@ -125,13 +125,27 @@ stop_app() {
     pkill -KILL -f "$2" || true
 }
 
-# Monivox and Display Match became this app.
-remove_old_apps() {
+stop_all() {
     stop_app "$ID" "$HOME/Applications/Monivox.app/Contents/MacOS/monivox"
     stop_app "$OLD_ID" "$HOME/Applications/Display Match.app/Contents/MacOS/DisplayMatch"
+    stop_app "$ID" "$APP/Contents/MacOS/$NAME"
+}
+
+# After stop_all: taking the permission from a running key listener can freeze all input.
+# Before an app is deleted: macOS finds the permission only while an app with this ID exists.
+reset_permission() {
+    tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
+}
+
+# Monivox and Display Match became this app, and the match that Display Match saved moves along.
+remove_old_apps() {
     rm -rf "$HOME/Applications/Monivox.app" "$HOME/Applications/Display Match.app"
     rm -f "$AGENTS/$OLD_ID.plist"
     rm -f "$HOME/.local/bin/monivox" "$HOME/.local/bin/displaymatch" || true
+    local match="$HOME/Library/Application Support/displaymatch"
+    if [[ -d "$match" && ! -d "$DATA" ]]; then
+        mv "$match" "$DATA"
+    fi
 }
 
 install_app() {
@@ -148,18 +162,12 @@ install_app() {
     if [[ -d "$HOME/Applications/Monivox.app" ]]; then
         defaults write "$ID" volumeKeys -bool true
     fi
-    remove_old_apps
-    stop_app "$ID" "$APP/Contents/MacOS/$NAME"
-    # Only now: taking the permission from a running key listener can freeze all input.
+    stop_all
     if [[ -n "$new_signature" ]]; then
-        tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
+        reset_permission
         echo "New signature: if you use the volume keys, switch on $NAME in Accessibility settings again."
     fi
-    # The match that Display Match saved moves along.
-    local match="$HOME/Library/Application Support/displaymatch"
-    if [[ -d "$match" && ! -d "$DATA" ]]; then
-        mv "$match" "$DATA"
-    fi
+    remove_old_apps
     rm -rf "$APP"
     # Moved, not copied, so Spotlight shows one app.
     mv "build/$NAME.app" "$APP"
@@ -186,13 +194,14 @@ PLIST
 }
 
 uninstall_app() {
+    stop_all
+    reset_permission
     remove_old_apps
-    stop_app "$ID" "$APP/Contents/MacOS/$NAME"
     rm -f "$AGENTS/$ID.plist"
     rm -f "$CLI_LINK" || true
     rm -rf "$APP"
-    tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
     echo "Removed $NAME. Monitor Settings you changed stay on the monitor. Your saved values stay in $DATA."
+    echo "If the lid was closed, switch auto-brightness and True Tone on again in System Settings > Displays."
 }
 
 main() {
