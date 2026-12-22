@@ -14,11 +14,11 @@ Copy this line, paste it into Terminal and press Return:
 
 Desklevel starts now and at every login. Open it from Spotlight or from the two screens in the menu bar. Run the same line again to update.
 
-- **It needs** a Mac with Apple silicon and macOS 15 or later. If Apple's Command Line Tools are missing, a window offers them: click Install, then run the line again.
+- **It needs** a Mac with Apple silicon, macOS 15.6 or later and Apple's Command Line Tools 26 or later. If the tools are missing, a window offers them: click Install, then run the line again.
 - **[The script](install.sh)** downloads this source, builds the app on your Mac and puts it into your home folder. The app never uses the network.
 - **From Monivox or Display Match:** the same line replaces both, keeps your match and leaves the volume keys on. The command `monivox` is now `desklevel`.
 
-To remove it, run this. Your monitors return to their earlier brightness.
+To remove it, open the lid, connect your monitors and click **Auto Set All Screens**, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness. Your match and the log stay in your Library folder.
 
 ```sh
 /bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)" - uninstall
@@ -35,7 +35,7 @@ To remove it, run this. Your monitors return to their earlier brightness.
 - **Auto Brightness for every screen,** whether that is one monitor or three. It reads the MacBook's own light sensor.
 - **Few, slow changes.** A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.
 - **Arrange the screens.** Drag a screen to where it stands on your desk. This is the arrangement from Display Settings, so it stays after you quit.
-- **Your settings come back.** Unplug the monitors, and the MacBook returns to its own settings, macOS auto-brightness and True Tone included. Quit, and every connected monitor returns to its earlier brightness too.
+- **Your settings come back.** Unplug the monitors, and the MacBook returns to its own settings, macOS auto-brightness and True Tone included. Quit, and every connected monitor returns to its earlier brightness too. Open the lid before you quit, because a closed MacBook's screen cannot be set.
 
 ### Each screen on its own
 
@@ -45,13 +45,13 @@ To remove it, run this. Your monitors return to their earlier brightness.
 </picture>
 
 - **What it found and what it did:** the connection, the highest resolution (4K, 5K, 8K and so on) and whether that is in use, the brightness it set and the one before.
-- **Your taste counts.** Move Brightness or Warmth, and Auto Brightness learns from it.
+- **Your taste counts.** Move Brightness, and Auto Brightness learns it for this light. Warmth stays where you put it, day and night.
 - **Monitor Settings** offers what the monitor itself lists: picture mode, color, red, green, blue, contrast and sharpness. The app reads each value back, and matches the brightness again if a picture mode changed it.
 - **Auto Set** returns the screen to the best match.
 
 ### Match once by eye
 
-Monitors do not report how bright they really are, so the first match is an estimate. Click **Show Test Cards** to put the same white page on every screen, then move the Brightness and Warmth sliders until the pages look alike. Do it once in daylight and once at night: each change is remembered for the light in the room at that moment.
+Monitors do not report how bright they really are, so the first match is an estimate. Click **Show Test Cards** to put the same white page on every screen, then move the Brightness and Warmth sliders until the pages look alike. Do it in daylight, then adjust only the brightness once more at night: it is remembered for the light in the room at that moment.
 
 ## Sound
 
@@ -64,7 +64,7 @@ Monitors do not report how bright they really are, so the first match is an esti
 - **Volume for monitor speakers.** macOS greys out the volume while a monitor plays the sound. Desklevel sets the monitor's own speaker volume over the display cable.
 - **Volume Keys for Monitors** makes the volume up, down and mute keys work there too. With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
 - **On-screen level** in the macOS style: a glass capsule at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
-- **Command line:** `desklevel`, `desklevel 40`, `desklevel +5`, `desklevel -5`.
+- **Command line:** `~/.local/bin/desklevel` shows the monitor's volume. Add `40`, `+5` or `-5` to change it.
 
 ### Why Accessibility
 
@@ -84,7 +84,7 @@ macOS ties the permission to the app's signature. With the default signature eve
 
 DDC/CI is how a computer talks to a monitor over the display cable. Most monitors have a switch for it in their own menu.
 
-- The weakest screen sets the limit: the others never outshine it.
+- The weakest screen sets the limit, so the others do not outshine it. You can still raise one screen yourself.
 - True Tone is off while matching, because the other screens cannot follow it. Switch it on if you prefer it to the match.
 - The app never changes a monitor's input or power. Resolution, refresh rate, the main screen, mirroring, color profile and Night Shift stay in Display Settings.
 
