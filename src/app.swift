@@ -16,8 +16,17 @@ enum Main {
             DistributedNotificationCenter.default().postNotificationName(
                 lightNotice, object: arguments.dropFirst().first, userInfo: nil, deliverImmediately: true)
         default:
+            openLog()
             ready = DMEngine.shared.load()
             DesklevelApp.main()
+        }
+    }
+
+    // At login launchd gives the app this log file. Opened by hand it has none.
+    private static func openLog() {
+        var mine = stat(), nowhere = stat()
+        if fstat(STDERR_FILENO, &mine) == 0, stat("/dev/null", &nowhere) == 0, mine.st_rdev == nowhere.st_rdev {
+            freopen(NSHomeDirectory() + "/Library/Logs/\(appName).log", "a", stderr)
         }
     }
 }

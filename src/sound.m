@@ -249,6 +249,9 @@ static NSString *connection_named(UInt32 transport) {
     if (self.monitor == nil) {
         return @"This device has no volume that a Mac can set.";
     }
+    if ([[NSCountedSet setWithArray:[self.devices valueForKey:@"name"]] countForObject:self.monitor] > 1) {
+        return @"Two monitors have this name, so the app cannot tell which one to change. Use its own buttons.";
+    }
     return _most > 0
         ? @"This monitor does not answer right now."
         : @"This monitor does not take its volume from a Mac. Use its own buttons, or turn on DDC/CI in its menu.";

@@ -37,14 +37,20 @@ struct SoundView: View {
             }
         }
         .formStyle(.grouped)
+        // macOS says that the window is seen only a moment after it opens.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { _ in askForVolume() }
         .task {
-            // A monitor's own buttons change its volume too, and only asking shows it.
             while !Task.isCancelled {
-                if windowSeen {
-                    DMSound.speakers.refresh()
-                }
+                askForVolume()
                 try? await Task.sleep(for: .seconds(3))
             }
+        }
+    }
+
+    // A monitor's own buttons change its volume too, and only asking shows it.
+    private func askForVolume() {
+        if windowSeen {
+            DMSound.speakers.refresh()
         }
     }
 }
