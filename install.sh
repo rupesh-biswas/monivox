@@ -149,16 +149,11 @@ start_app() {
 
 # Asked too early, macOS would start a second copy, which leaves without a window.
 open_window() {
-    local tries=50 reason
+    local tries=50
     until [[ -n "$(lsappinfo find "executablepath=$APP/Contents/MacOS/$NAME")" ]] || (( tries-- == 0 )); do
         sleep 0.1
     done
-    # On a slow Mac the app is known a while before it can answer, and until then macOS refuses.
-    tries=50
-    until reason="$(open "$APP" 2>&1)"; do
-        (( tries-- > 0 )) || { print -u2 "macOS did not open the window. ($reason)"; return; }
-        sleep 0.1
-    done
+    open "$APP" || true
 }
 
 # usage: install_app <new app> [quietly]
@@ -192,7 +187,7 @@ install_app() {
         print -u2 "macOS did not let $APP be replaced. Look in System Settings > Privacy & Security > App Management."
         if [[ -d "$APP" ]]; then
             start_app 2>/dev/null
-            [[ "${2:-}" == quietly ]] || open_window 2>/dev/null
+            [[ "${2:-}" == quietly ]] || open_window
         fi
         exit 1
     fi

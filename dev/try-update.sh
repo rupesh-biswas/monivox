@@ -27,6 +27,9 @@ for version in now 99.0.0; do
     sed -i '' -e "s|^RELEASES=.*|RELEASES=http://127.0.0.1:20080|" -e "s|^CERTIFICATE=.*|CERTIFICATE=$2|" "$work/$version/install.sh"
 done
 plutil -replace CFBundleShortVersionString -string 99.0.0 "$work/99.0.0/src/Info.plist"
+# On a slow Mac macOS lists an app a while before the app can answer. Here that always takes a second.
+sed -i '' 's/^    func applicationDidFinishLaunching/    func applicationWillFinishLaunching(_: Notification) { sleep(1) }; &/' "$work/99.0.0/src/app.swift"
+grep -q "sleep(1) }; " "$work/99.0.0/src/app.swift" || fail "the new version would not start slowly"
 "$work/now/dev/release.sh" "$p12"
 "$work/99.0.0/dev/release.sh" "$p12"
 
