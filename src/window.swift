@@ -120,6 +120,7 @@ struct MainView: View {
             Tab("Sound", systemImage: "speaker.wave.2", value: "sound") { SoundView() }
         }
         .frame(minWidth: 460, minHeight: 360)
+        .modifier(UpdateAnswer())
     }
 }
 
@@ -194,6 +195,7 @@ struct ScreensView: View {
                     Text("Resolution, refresh rate, arrangement, color profile and Night Shift.")
                 }
                 Toggle("Show in menu bar", isOn: $menuBarIcon)
+                UpdateRows()
             } footer: {
                 Text("Quitting puts every screen back to its earlier brightness and color. Monitor Settings stay as they are.")
             }
@@ -468,13 +470,19 @@ struct MenuContent: View {
         DevicePicker(title: "Speakers", sound: .speakers, inMenu: true)
         DevicePicker(title: "Microphone", sound: .microphones, inMenu: true)
         Divider()
-        Button("Open \(appName)") {
-            openWindow(id: "main")
-            NSApp.activate()
+        Button("Open \(appName)") { open() }
+        Button("Check for Updates…") {
+            open()
+            Updates.shared.check()
         }
         Divider()
         Button("Quit \(appName)") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+    }
+
+    private func open() {
+        openWindow(id: "main")
+        NSApp.activate()
     }
 }
 

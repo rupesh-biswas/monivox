@@ -13,18 +13,20 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      P12_PASSWORD: throwaway
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build and sign with a throwaway certificate
-        env:
-          P12_PASSWORD: throwaway
         run: |
           dev/certificate.sh "$RUNNER_TEMP/throwaway.p12" > "$RUNNER_TEMP/certificate"
           dev/release.sh "$RUNNER_TEMP/throwaway.p12"
       - name: Install, update and remove it like a user
         run: dev/try.sh "$(cat "$RUNNER_TEMP/certificate")"
+      - name: Let the installed app update itself
+        run: dev/try-update.sh "$RUNNER_TEMP/throwaway.p12" "$(cat "$RUNNER_TEMP/certificate")"
 
   # A merge that keeps the version number releases nothing.
   version:
@@ -83,6 +85,11 @@ jobs:
         run: dev/publish.sh "$TAG"
       - name: Install the published app with the line from the README
         run: |
+          # For a moment "latest" can still mean the release before.
+          for try in {1..30}; do
+            [[ "$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest")" != */"$TAG" ]] || break
+            sleep 2
+          done
           /bin/zsh -c "$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/install.sh")"
           installed="$(plutil -extract CFBundleShortVersionString raw ~/Applications/*.app/Contents/Info.plist)"
           echo "The published app is v$installed."

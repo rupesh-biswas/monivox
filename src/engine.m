@@ -1318,7 +1318,21 @@ static double with_hand(NSDictionary *entry, double nits) {
     return text;
 }
 
+// A sleeping screen would miss a change or wake up from it.
+- (BOOL)asleep {
+    for (NSScreen *screen in NSScreen.screens) {
+        if (CGDisplayIsAsleep(screen_id(screen))) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (void)findScreens {
+    if (self.asleep) {
+        [self findScreensAfter:2];
+        return;
+    }
     NSScreen *mac = nil;
     BOOL external = NO;
     for (NSScreen *screen in NSScreen.screens) {
@@ -1397,11 +1411,8 @@ static double with_hand(NSDictionary *entry, double nits) {
     // macOS may delay background timers, so count real time, but never a whole sleep.
     double seconds = clamp(now - _lastSample, 0, 3 * SAMPLE_SECONDS);
     _lastSample = now;
-    for (NSScreen *screen in NSScreen.screens) {
-        // A sleeping screen would miss the change or wake up from it.
-        if (CGDisplayIsAsleep(screen_id(screen))) {
-            return;
-        }
+    if (self.asleep) {
+        return;
     }
     [self readRoom];
     if (_matching) {
