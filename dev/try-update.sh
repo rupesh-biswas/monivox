@@ -8,9 +8,10 @@ name="$(plutil -extract CFBundleName raw src/Info.plist)"
 id="$(plutil -extract CFBundleIdentifier raw src/Info.plist)"
 slug="$(sed -n 's/^SLUG=//p' install.sh)"
 app="$HOME/Applications/$name.app"
+words="$(getconf DARWIN_USER_TEMP_DIR)$id.txt"
 fail() {
     print -u2 "FAILED: $1"
-    cat "$(getconf DARWIN_USER_TEMP_DIR)$id.txt" "$HOME/Library/Logs/$name.log" >&2 || true
+    cat "$words" "$HOME/Library/Logs/$name.log" >&2 || true
     exit 1
 }
 # It replaces the installed app and its permission.
@@ -54,11 +55,13 @@ cp "$work/now/build/$slug.zip" "$work/web/latest/download/"
 sleep 5
 cp "$work/99.0.0/build/$slug.zip" "$work/web/latest/download/"
 "$app/Contents/MacOS/$name" update
+# The last line of the installer, after it asked for the window.
 tries=60
-until [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == 99.0.0 ]]; do
+until grep -qs "^Installed and started" "$words"; do
     (( tries-- > 0 )) || fail "the app did not update itself"
     sleep 1
 done
+[[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == 99.0.0 ]] || fail "the new version is not there"
 sleep 5
 launchctl print "gui/$(id -u)/$id" | grep "state = running" || fail "the new version does not run"
 [[ "$(lsappinfo info -only ApplicationType "$(lsappinfo find "executablepath=$app/Contents/MacOS/$name")")" == *Foreground* ]] || fail "its window is not open"
