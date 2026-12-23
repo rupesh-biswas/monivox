@@ -1,11 +1,10 @@
-// ddc: reads or sets one monitor setting (VCP code) over DDC/CI. DDC code shared with ../monivox.m.
+// DDC/CI: finds a monitor by name, then reads or sets one of its settings (VCP codes). For ddc.m and volume-keys.m.
 #import <Foundation/Foundation.h>
 #include <IOKit/IOKitLib.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-static UInt8 vcp = 0x10;
+
 // ponytail: private Apple Silicon API (same one m1ddc and MonitorControl use); a macOS update can break it.
 typedef CFTypeRef IOAVServiceRef;
 extern IOAVServiceRef IOAVServiceCreateWithService(CFAllocatorRef allocator, io_service_t service);
@@ -21,6 +20,7 @@ extern IOReturn IOAVServiceWriteI2C(IOAVServiceRef service, uint32_t chipAddress
 #define WRITE_WAIT_US 10000
 #define READ_WAIT_US 50000
 #define NAME_SIZE 64
+
 // EDID descriptor 0xFC holds the product name, LF-terminated and space-padded.
 static void edid_product_name(const UInt8 *edid, char *out, size_t out_size) {
     out[0] = '\0';
@@ -53,15 +53,16 @@ static int is_external(io_service_t proxy) {
     return external;
 }
 
-// Matches by EDID name, so a second monitor never gets the command.
+// Matches by EDID name. Two monitors with one name get no command, because it could reach the wrong one.
 static IOAVServiceRef find_display(const char *wanted_name) {
     io_iterator_t iter = MACH_PORT_NULL;
     if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("DCPAVServiceProxy"), &iter) != KERN_SUCCESS) {
         return NULL;
     }
     IOAVServiceRef found = NULL;
+    int matches = 0;
     io_service_t proxy;
-    while (found == NULL && (proxy = IOIteratorNext(iter)) != MACH_PORT_NULL) {
+    while ((proxy = IOIteratorNext(iter)) != MACH_PORT_NULL) {
         if (is_external(proxy)) {
             IOAVServiceRef service = IOAVServiceCreateWithService(kCFAllocatorDefault, proxy);
             if (service != NULL) {
@@ -69,7 +70,9 @@ static IOAVServiceRef find_display(const char *wanted_name) {
                 char name[NAME_SIZE];
                 IOReturn err = IOAVServiceReadI2C(service, EDID_CHIP, 0x00, edid, EDID_LENGTH);
                 edid_product_name(edid, name, sizeof(name));
-                if (err == kIOReturnSuccess && strcmp(name, wanted_name) == 0) {
+                BOOL match = err == kIOReturnSuccess && strcmp(name, wanted_name) == 0;
+                matches += match;
+                if (match && found == NULL) {
                     found = service;
                 } else {
                     CFRelease(service);
@@ -79,6 +82,11 @@ static IOAVServiceRef find_display(const char *wanted_name) {
         IOObjectRelease(proxy);
     }
     IOObjectRelease(iter);
+    if (matches > 1) {
+        fprintf(stderr, "%d monitors are called %s, so none of them is changed\n", matches, wanted_name);
+        CFRelease(found);
+        return NULL;
+    }
     return found;
 }
 
@@ -93,7 +101,7 @@ static int write_packet(IOAVServiceRef service, UInt8 *packet, uint32_t length) 
 }
 
 // Returns 1 with values, 0 when no valid reply came back, -1 when the monitor says the code is unsupported.
-static int read_value(IOAVServiceRef service, int *current, int *maximum) {
+static int read_value(IOAVServiceRef service, UInt8 vcp, int *current, int *maximum) {
     UInt8 request[4] = {0x82, 0x01, vcp, 0};
     request[3] = 0x6E ^ DDC_HOST ^ request[0] ^ request[1] ^ request[2];
     for (int attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
@@ -127,60 +135,21 @@ static int read_value(IOAVServiceRef service, int *current, int *maximum) {
     return 0;
 }
 
-static int write_value(IOAVServiceRef service, int value) {
+static int write_value(IOAVServiceRef service, UInt8 vcp, int value) {
     UInt8 command[6] = {0x84, 0x03, vcp, (UInt8)(value >> 8), (UInt8)(value & 0xFF), 0};
     command[5] = 0x6E ^ DDC_HOST ^ command[0] ^ command[1] ^ command[2] ^ command[3] ^ command[4];
     return write_packet(service, command, sizeof(command));
 }
 
 // A write can return OK without landing, so every change is read back.
-static int set_and_confirm(IOAVServiceRef service, int target, int *confirmed) {
+static int set_and_confirm(IOAVServiceRef service, UInt8 vcp, int target, int *confirmed) {
     int maximum = 0;
     *confirmed = -1;
-    if (!write_value(service, target)) {
+    if (!write_value(service, vcp, target)) {
         return 0;
     }
-    if (read_value(service, confirmed, &maximum) != 1) {
+    if (read_value(service, vcp, confirmed, &maximum) != 1) {
         return 0;
     }
     return *confirmed == target;
-}
-
-int main(int argc, char **argv) {
-    if (argc < 3) {
-        fprintf(stderr, "usage: ddc <monitor name> <hex VCP code> [value]\n");
-        return 2;
-    }
-    IOAVServiceRef service = find_display(argv[1]);
-    if (service == NULL) {
-        printf("%s: no DDC connection\n", argv[1]);
-        return 1;
-    }
-    char *end = NULL;
-    long code = strtol(argv[2], &end, 16);
-    if (*end != '\0' || code < 0 || code > 0xFF) {
-        fprintf(stderr, "bad VCP code: %s\n", argv[2]);
-        return 2;
-    }
-    vcp = (UInt8)code;
-    int current = -1;
-    int maximum = -1;
-    int result = read_value(service, &current, &maximum);
-    if (result != 1) {
-        printf("%s vcp %02X: %s\n", argv[1], vcp, result == -1 ? "unsupported" : "no reply");
-        return 1;
-    }
-    printf("%s vcp %02X: current=%d max=%d\n", argv[1], vcp, current, maximum);
-    if (argc < 4) {
-        return 0;
-    }
-    long target = strtol(argv[3], &end, 10);
-    if (end == argv[3] || *end != '\0' || target < 0 || target > maximum) {
-        fprintf(stderr, "value must be 0 to %d\n", maximum);
-        return 2;
-    }
-    int confirmed = -1;
-    int ok = set_and_confirm(service, (int)target, &confirmed);
-    printf("set %ld, read back %d\n", target, confirmed);
-    return ok ? 0 : 1;
 }

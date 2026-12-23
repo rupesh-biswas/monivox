@@ -1,60 +1,145 @@
-# Monivox
+# <img src="docs/icon.png" width="44" align="absmiddle" alt=""> MoniVox
 
-Volume keys for your monitor's speakers on Apple Silicon Macs.
+**External monitor and volume control for Mac.**
 
-When a Mac sends sound to a monitor over USB-C, DisplayPort or HDMI, macOS greys out the volume slider and the volume keys do nothing: the Mac sends fixed-level digital audio and expects the monitor to set the volume. Monivox sets the monitor's own speaker volume over DDC/CI, so the keys work again.
-
-- **Volume up, down and mute keys** adjust the monitor whenever a monitor is the sound output.
-- **Everything else is untouched.** With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
-- **On-screen level** in the macOS style: a glass capsule at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
-- **Command line:** `monivox`, `monivox 40`, `monivox +5`, `monivox -5`.
-- One small native binary (Objective-C, Apple frameworks only). No dependencies, no network, no Dock icon.
+It keeps a MacBook and its monitors equally bright, and follows the light in the room. Your eyes no longer readjust each time you look at another screen. It also chooses the speakers and the microphone, and gives monitor speakers the volume control that macOS leaves out.
 
 ## Install
 
-Needs an Apple Silicon Mac and the Xcode Command Line Tools (`xcode-select --install`).
+Copy this line, paste it into Terminal and press Return:
+
+```sh
+/bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)"
+```
+
+MoniVox starts now and at every login. Open it from Spotlight or from the two screens in the menu bar. Run the same line again to update.
+
+- **It needs** a Mac with Apple silicon and macOS 26 or later.
+- **[The script](install.sh)** downloads the app that GitHub built from this source, checks its signature and puts it into your home folder. The app itself never uses the network.
+- **From version 0.1 or the `displaymatch` tool:** the same line replaces them and leaves the volume keys on. The app matches your screens anew.
+
+To remove it, open the lid, connect your monitors and click **Auto Set All Screens**, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness. Your match and the log stay in your Library folder.
+
+```sh
+/bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)" - uninstall
+```
+
+## Screens
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screens-dark.png">
+  <img src="docs/screens-light.png" width="800" alt="The Screens tab. 1: one button matches all screens and undoes changes made by hand. 2: Auto Brightness follows the light in the room with this Mac's light sensor. 3: a map shows the screens it found, and dragging one rearranges them.">
+</picture>
+
+- **One button for everything.** **Auto Set All Screens** detects every screen again, finds the best match for the light in the room and undoes changes made by hand.
+- **Auto Brightness for every screen,** whether that is one monitor or three. It reads the MacBook's own light sensor.
+- **Few, slow changes.** A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.
+- **Arrange the screens.** Drag a screen to where it stands on your desk. This is the arrangement from Display Settings, so it stays after you quit.
+- **Your settings come back.** Unplug the monitors, and the MacBook returns to its own settings, macOS auto-brightness and True Tone included. Quit, and every connected monitor returns to its earlier brightness too. Open the lid before you quit, because a closed MacBook's screen cannot be set.
+
+### Each screen on its own
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/monitor-dark.png">
+  <img src="docs/monitor-light.png" width="800" alt="One monitor in the Screens tab. 1: how it is connected and whether its backlight can be controlled. 2: its highest resolution, what was set and what it was before. 3: the monitor's own menu, with only the settings it really offers.">
+</picture>
+
+- **What it found and what it did:** the connection, the highest resolution (4K, 5K, 8K and so on) and whether that is in use, the brightness it set and the one before.
+- **Your taste counts.** Move Brightness, and Auto Brightness learns it for this light. Warmth stays where you put it, day and night.
+- **Monitor Settings** offers what the monitor itself lists: picture mode, color, red, green, blue, contrast and sharpness. The app reads each value back, and matches the brightness again if a picture mode changed it.
+- **Auto Set** returns the screen to the best match.
+
+### Match once by eye
+
+Monitors do not report how bright they really are, so the first match is an estimate. Click **Show Test Cards** to put the same white page on every screen, then move the Brightness and Warmth sliders until the pages look alike. Do it in daylight, then adjust only the brightness once more at night: it is remembered for the light in the room at that moment.
+
+## Sound
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/sound-dark.png">
+  <img src="docs/sound-light.png" width="800" alt="The Sound tab. 1: choose the speakers, monitors included. 2: the volume of a monitor's speakers, sent over the display cable. 3: choose the microphone, set its volume or mute it. 4: the volume keys also work while a monitor plays the sound.">
+</picture>
+
+- **Choose the speakers and the microphone** in the window or in the menu bar, which names the ones in use. Both list the same devices as macOS, monitors included.
+- **Volume for monitor speakers.** macOS greys out the volume while a monitor plays the sound. MoniVox sets the monitor's own speaker volume over the display cable.
+- **Volume keys.** Switch on **Volume Keys for Monitors**, and volume up, down and mute work there too. With MacBook speakers, headphones or AirPods as the output, the keys behave as usual.
+- **On-screen level** in the macOS style: a glass capsule with the percentage at the top right, under the menu bar, on the screen with the pointer. It never takes focus, follows Reduce Motion and Reduce Transparency, and announces the level to VoiceOver.
+- **Command line:** `~/.local/bin/monivox` shows the monitor's volume. Add `40`, `+5` or `-5` to change it.
+
+### Why Accessibility
+
+Only the volume keys need a permission. MoniVox has to catch them before macOS does, which macOS allows only for apps that are switched on in System Settings > Privacy & Security > Accessibility. It subscribes only to media-key events (volume, mute, play and the like), never to ordinary keystrokes, and passes everything except the three volume keys straight through.
+
+**Switch Volume Keys for Monitors off before you take this permission away.** Developers [report](https://developer.apple.com/forums/thread/844416) that macOS can freeze keyboard and mouse when an app loses it while listening. MoniVox checks every two seconds and then stops listening, but that is not tested against the real freeze.
+
+macOS ties the permission to the app's signature. Every release has the same one, so an update keeps the permission. An app you build yourself does not: the installer then clears the old entry, macOS asks again, and you switch it on once more.
+
+## What works with which screen
+
+| Screen | Brightness | Warmth | More |
+|---|---|---|---|
+| MacBook | Backlight | Yes | True Tone |
+| Monitor that answers DDC/CI | Backlight | Yes | Monitor Settings, volume |
+| Any other monitor | Picture, so it can only be dimmed | Yes | |
+
+DDC/CI is how a computer talks to a monitor over the display cable. Most monitors have a switch for it in their own menu.
+
+- The weakest screen sets the limit, so the others do not outshine it. You can still raise one screen yourself.
+- True Tone is off while matching, because the other screens cannot follow it. Switch it on if you prefer it to the match.
+- The app never changes a monitor's input or power. Resolution, refresh rate, the main screen, mirroring, color profile and Night Shift stay in Display Settings.
+
+## When something does not work
+
+| What you see | What helps |
+|---|---|
+| A monitor can only be dimmed, or shows no volume | Turn on DDC/CI in the monitor's own menu. Some docks, adapters and built-in HDMI ports block it, so try USB-C or DisplayPort. |
+| The volume keys do nothing on a monitor | Switch on **Volume Keys for Monitors** in the Sound tab and allow MoniVox in Accessibility settings. |
+| They still do nothing, although MoniVox is allowed there | That entry belongs to an earlier copy. Switch the keys off, remove MoniVox from the list with the minus button, then switch the keys on again. |
+| A monitor stops at about 75% | See the next section. |
+| Zoom keeps its own microphone | Apps with their own sound settings keep the device chosen there. |
+| Anything else | `~/Library/Logs/MoniVox.log` says what the app tried. |
+
+### A monitor that stops at about 75%
+
+Some monitors refuse to go brighter when a computer asks. A Dell S2725QC stops at 75%. The likely reason is in its manual: the first time the brightness goes above the default level, the monitor asks whether to use more power, with "No" preselected. EU rules ask for such a question (Regulation (EU) 2019/2021, Annex II). An app cannot answer it.
+
+Raise the brightness once with the monitor's own buttons, choose "Yes", then click **Auto Set**. The manual says the question does not come back the next time. Until then the app matches the other screens to what the monitor accepts.
+
+## Limits
+
+- Auto Brightness needs a MacBook's light sensor. With the lid closed the sensor is covered, so the brightness stays where it is.
+- Two monitors of the same model look alike over the cable. The app never sends a command that could reach the wrong one: it only dims their picture, both share one saved setting, and their volume stays in their own menus. Not tested with two real ones.
+- Do not run it next to another app that changes brightness or colors, such as f.lux, Lunar or MonitorControl.
+- It uses private macOS interfaces (`DisplayServices`, `CoreBrightness`, `IOAVService`, the light sensor), which a macOS update can break.
+- Tested on macOS 27.2 with a Dell S2725QC (USB-C, DDC/CI) and an LG W1643 (HDMI, no DDC/CI).
+
+## For developers
+
+Swift, Objective-C and Apple's frameworks, no dependencies. Building needs Apple's Command Line Tools for macOS 26 or later.
 
 ```sh
 git clone https://github.com/rupesh-biswas/monivox.git
 cd monivox
-./install.sh
+./install.sh build    # build/MoniVox.app; without "build" it also installs
+APP=build/MoniVox.app/Contents/MacOS/MoniVox
+$APP selfcheck        # light curve, waiting times, arranging, units and the macOS interfaces
+$APP light 20         # the running app pretends the room has 20 lux
+$APP light off        # back to the real sensor
 ```
 
-Then turn on **Monivox** in System Settings > Privacy & Security > Accessibility. The keys work right away and Monivox starts at every login.
-
-Uninstall with `./install.sh uninstall`.
-
-## Why Accessibility
-
-Monivox has to catch the volume keys before macOS does, which macOS only allows for apps with the Accessibility permission. It subscribes only to media-key events (volume, mute, play and the like), never to ordinary keystrokes, and passes everything except the three volume keys straight through.
-
-macOS ties the permission to the app's signature. With the default ad-hoc signature every rebuild is a new app, so `./install.sh` clears the old entry and you turn it on once more. To keep the permission across rebuilds, run `./install.sh make-cert` once: it creates a self-signed "Monivox Local Signing" certificate in your login keychain, and later installs sign with it. `SIGN_IDENTITY` picks any other identity.
-
-## Also here: displaymatch
-
-[`display-match/`](display-match/README.md) is a separate tool that matches brightness and warmth across the MacBook screen and external monitors.
-
-## Troubleshooting
-
-| Symptom | Fix |
+| File in `src/` | What it does |
 |---|---|
-| `no valid DDC reply` | Turn on DDC/CI in the monitor's on-screen menu. |
-| `no DDC connection` | Some built-in HDMI ports on Apple Silicon Macs block DDC; use USB-C or DisplayPort. Docks and adapters can block it too. |
-| `reports speaker volume as unsupported` | The monitor does not expose speaker volume (VCP 0x62) over DDC. |
-| Keys do nothing | Check `~/Library/Logs/monivox.log`; it says when it is still waiting for the permission. |
+| `engine.m` | Screens: detecting, matching, fading, remembering |
+| `sound.m` | Speakers, microphones and volume |
+| `ddc.h`, `ddc.m` | Talking to a monitor over DDC/CI; every write is read back before it counts |
+| `volume-keys.m` | The volume keys, the on-screen level and the `monivox` command |
+| `app.swift`, `window.swift`, `sound.swift` | The window and the menu bar |
 
-## How it works
-
-- macOS exposes no volume control for DisplayPort and HDMI audio devices, so the slider is disabled.
-- Monivox finds the monitor that is the current sound output, matching the Core Audio device name to the display's EDID name.
-- It reads and writes VCP code 0x62 (speaker volume) over DDC/CI through `IOAVService`, a private Apple Silicon API. Every write is read back before it counts.
-- A login agent (`~/Library/LaunchAgents/io.github.rupesh-biswas.monivox.plist`) runs `monivox --keys`, which listens for the media keys with an event tap.
-
-The private API can change with a macOS update. Tested on macOS 27.2 with a Dell S2725QC over USB-C.
+**To release,** raise the version in `src/Info.plist` and merge. GitHub [builds and signs the app](.github/workflows/build.yml), installs, updates and removes it on a fresh Mac, then publishes it. The signing key exists only as a secret of this repository.
 
 ## Credits
 
-The DDC/CI framing follows [m1ddc](https://github.com/waydabber/m1ddc). [MonitorControl](https://github.com/MonitorControl/MonitorControl) does this and more if you want a full app.
+The DDC/CI framing follows [m1ddc](https://github.com/waydabber/m1ddc). [MonitorControl](https://github.com/MonitorControl/MonitorControl) is an established app for the brightness and volume of monitors.
 
 ## License
 

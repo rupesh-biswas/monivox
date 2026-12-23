@@ -1,38 +1,21 @@
-// Monivox: volume keys for monitor speakers on Apple Silicon Macs.
-// macOS gives DisplayPort and HDMI audio no volume control; Monivox sets the monitor's own
+// Volume keys for monitor speakers, and the monivox command line tool.
+// macOS gives DisplayPort and HDMI audio no volume control; this sets the monitor's own
 // speaker volume over DDC/CI (VCP 0x62) instead.
-// Usage: monivox | monivox 40 | monivox +5 | monivox -5 | monivox --keys | monivox --hud 40
+// Usage: monivox | monivox 40 | monivox +5 | monivox -5 | monivox --keys [--ask] | monivox --hud 40
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreAudio/CoreAudio.h>
-#include <IOKit/IOKitLib.h>
+#include "ddc.h"
 #include <IOKit/hidsystem/ev_keymap.h>
 #include <stdatomic.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
 
-// ponytail: private Apple Silicon API (same one m1ddc and MonitorControl use); a macOS update can break it.
-typedef CFTypeRef IOAVServiceRef;
-extern IOAVServiceRef IOAVServiceCreateWithService(CFAllocatorRef allocator, io_service_t service);
-extern IOReturn IOAVServiceReadI2C(IOAVServiceRef service, uint32_t chipAddress, uint32_t offset, void *buffer, uint32_t size);
-extern IOReturn IOAVServiceWriteI2C(IOAVServiceRef service, uint32_t chipAddress, uint32_t dataAddress, void *buffer, uint32_t size);
-
-#define DDC_CHIP 0x37
-#define DDC_HOST 0x51
-#define EDID_CHIP 0x50
-#define EDID_LENGTH 128
 #define VCP_VOLUME 0x62
-#define READ_ATTEMPTS 4
-#define WRITE_REPEATS 2
-#define WRITE_WAIT_US 10000
-#define READ_WAIT_US 50000
-#define NAME_SIZE 64
-
 #define KEY_STEP 6
 #define UNMUTE_FALLBACK 20
+#define MEDIA_KEYS CGEventMaskBit(NSEventTypeSystemDefined)
+#define NO_PERMISSION 75
 
 // -- Which monitor: the one macOS is sending sound to
 
@@ -64,133 +47,6 @@ static int monitor_output_name(char *name, size_t name_size) {
     return converted ? 1 : 0;
 }
 
-// EDID descriptor 0xFC holds the product name, LF-terminated and space-padded.
-static void edid_product_name(const UInt8 *edid, char *out, size_t out_size) {
-    out[0] = '\0';
-    for (int d = 54; d <= 108; d += 18) {
-        int is_name = edid[d] == 0 && edid[d + 1] == 0 && edid[d + 2] == 0 && edid[d + 3] == 0xFC;
-        if (!is_name) {
-            continue;
-        }
-        size_t len = 0;
-        for (int k = 5; k < 18 && edid[d + k] != 0x0A && len + 1 < out_size; k++) {
-            out[len] = (char)edid[d + k];
-            len++;
-        }
-        while (len > 0 && out[len - 1] == ' ') {
-            len--;
-        }
-        out[len] = '\0';
-        return;
-    }
-}
-
-static int is_external(io_service_t proxy) {
-    CFTypeRef location = IORegistryEntryCreateCFProperty(proxy, CFSTR("Location"), kCFAllocatorDefault, 0);
-    if (location == NULL) {
-        return 0;
-    }
-    int external = CFGetTypeID(location) == CFStringGetTypeID() &&
-                   CFStringCompare(location, CFSTR("External"), 0) == kCFCompareEqualTo;
-    CFRelease(location);
-    return external;
-}
-
-// Matches by EDID name, so a second monitor never gets the command.
-static IOAVServiceRef find_display(const char *wanted_name) {
-    io_iterator_t iter = MACH_PORT_NULL;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("DCPAVServiceProxy"), &iter) != KERN_SUCCESS) {
-        return NULL;
-    }
-    IOAVServiceRef found = NULL;
-    io_service_t proxy;
-    while (found == NULL && (proxy = IOIteratorNext(iter)) != MACH_PORT_NULL) {
-        if (is_external(proxy)) {
-            IOAVServiceRef service = IOAVServiceCreateWithService(kCFAllocatorDefault, proxy);
-            if (service != NULL) {
-                UInt8 edid[EDID_LENGTH] = {0};
-                char name[NAME_SIZE];
-                IOReturn err = IOAVServiceReadI2C(service, EDID_CHIP, 0x00, edid, EDID_LENGTH);
-                edid_product_name(edid, name, sizeof(name));
-                if (err == kIOReturnSuccess && strcmp(name, wanted_name) == 0) {
-                    found = service;
-                } else {
-                    CFRelease(service);
-                }
-            }
-        }
-        IOObjectRelease(proxy);
-    }
-    IOObjectRelease(iter);
-    return found;
-}
-
-// -- DDC/CI volume
-
-static int write_packet(IOAVServiceRef service, UInt8 *packet, uint32_t length) {
-    for (int i = 0; i < WRITE_REPEATS; i++) {
-        usleep(WRITE_WAIT_US);
-        if (IOAVServiceWriteI2C(service, DDC_CHIP, DDC_HOST, packet, length) != kIOReturnSuccess) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-// Returns 1 with values, 0 when no valid reply came back, -1 when the monitor says VCP 0x62 is unsupported.
-static int read_volume(IOAVServiceRef service, int *current, int *maximum) {
-    UInt8 request[4] = {0x82, 0x01, VCP_VOLUME, 0};
-    request[3] = 0x6E ^ DDC_HOST ^ request[0] ^ request[1] ^ request[2];
-    for (int attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-        if (!write_packet(service, request, sizeof(request))) {
-            continue;
-        }
-        usleep(READ_WAIT_US);
-        UInt8 reply[12] = {0};
-        if (IOAVServiceReadI2C(service, DDC_CHIP, DDC_HOST, reply, sizeof(reply)) != kIOReturnSuccess) {
-            continue;
-        }
-        // reply: 6E 88 02 result vcp type maxHi maxLo curHi curLo checksum
-        int header_ok = reply[0] == 0x6E && (reply[1] == 0x88 || reply[1] == DDC_HOST) && reply[2] == 0x02 && reply[4] == VCP_VOLUME;
-        UInt8 checksum = 0x50 ^ 0x6E ^ 0x88;
-        for (int i = 2; i < 10; i++) {
-            checksum ^= reply[i];
-        }
-        if (!header_ok || checksum != reply[10]) {
-            continue;
-        }
-        if (reply[3] == 0x01) {
-            return -1;
-        }
-        if (reply[3] != 0x00) {
-            continue;
-        }
-        *maximum = (reply[6] << 8) | reply[7];
-        *current = (reply[8] << 8) | reply[9];
-        return 1;
-    }
-    return 0;
-}
-
-static int write_volume(IOAVServiceRef service, int value) {
-    UInt8 command[6] = {0x84, 0x03, VCP_VOLUME, (UInt8)(value >> 8), (UInt8)(value & 0xFF), 0};
-    command[5] = 0x6E ^ DDC_HOST ^ command[0] ^ command[1] ^ command[2] ^ command[3] ^ command[4];
-    return write_packet(service, command, sizeof(command));
-}
-
-// A write can return OK without landing, so every change is read back.
-static int set_and_confirm(IOAVServiceRef service, int target, int *confirmed) {
-    int maximum = 0;
-    *confirmed = -1;
-    if (!write_volume(service, target)) {
-        return 0;
-    }
-    if (read_volume(service, confirmed, &maximum) != 1) {
-        return 0;
-    }
-    return *confirmed == target;
-}
-
 static int clamp(int value, int maximum) {
     if (value < 0) {
         return 0;
@@ -210,6 +66,7 @@ static int clamp(int value, int maximum) {
 #define HUD_RIGHT_INSET 30
 #define HUD_TOP_GAP 8
 #define HUD_SEGMENTS 16
+#define HUD_PERCENT_WIDTH 44
 
 @interface MonivoxLevelBar : NSView
 @property (nonatomic) double fraction;
@@ -243,6 +100,7 @@ static NSPanel *hud_panel = nil;
 static NSImageView *hud_icon = nil;
 static MonivoxLevelBar *hud_bar = nil;
 static NSTextField *hud_error = nil;
+static NSTextField *hud_percent = nil;
 static NSTimer *hud_timer = nil;
 
 // macOS shows its indicator where the user is looking; the pointer's screen is the closest signal.
@@ -260,26 +118,6 @@ static NSTimeInterval fade_duration(NSTimeInterval normal) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : normal;
 }
 
-// Liquid Glass on macOS 26+, the HUD material before it; both follow Reduce Transparency on their own.
-static NSView *make_background(NSRect frame, NSView **content) {
-    if (@available(macOS 26.0, *)) {
-        NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:frame];
-        glass.cornerRadius = HUD_HEIGHT / 2.0;
-        *content = [[NSView alloc] initWithFrame:frame];
-        glass.contentView = *content;
-        return glass;
-    }
-    NSVisualEffectView *blur = [[NSVisualEffectView alloc] initWithFrame:frame];
-    blur.material = NSVisualEffectMaterialHUDWindow;
-    blur.state = NSVisualEffectStateActive;
-    blur.maskImage = [NSImage imageWithSize:frame.size flipped:NO drawingHandler:^BOOL(NSRect rect) {
-        [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:HUD_HEIGHT / 2.0 yRadius:HUD_HEIGHT / 2.0] fill];
-        return YES;
-    }];
-    *content = blur;
-    return blur;
-}
-
 static void build_hud(void) {
     NSRect frame = NSMakeRect(0, 0, HUD_WIDTH, HUD_HEIGHT);
     NSWindowStyleMask style = NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
@@ -292,16 +130,28 @@ static void build_hud(void) {
     hud_panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary |
                                    NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
 
-    NSView *content = nil;
-    hud_panel.contentView = make_background(frame, &content);
+    // the glass follows Reduce Transparency on its own
+    NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:frame];
+    glass.cornerRadius = HUD_HEIGHT / 2.0;
+    NSView *content = [[NSView alloc] initWithFrame:frame];
+    glass.contentView = content;
+    hud_panel.contentView = glass;
 
     hud_icon = [[NSImageView alloc] initWithFrame:NSMakeRect(20, (HUD_HEIGHT - 30) / 2.0, 30, 30)];
     hud_icon.contentTintColor = NSColor.labelColor;
     hud_icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:20 weight:NSFontWeightMedium];
     [content addSubview:hud_icon];
 
-    hud_bar = [[MonivoxLevelBar alloc] initWithFrame:NSMakeRect(61, 0, HUD_WIDTH - 61 - 30, HUD_HEIGHT)];
+    hud_bar = [[MonivoxLevelBar alloc] initWithFrame:NSMakeRect(61, 0, HUD_WIDTH - 61 - 30 - HUD_PERCENT_WIDTH, HUD_HEIGHT)];
     [content addSubview:hud_bar];
+
+    // monospaced digits keep the bar still while the number changes width
+    hud_percent = [NSTextField labelWithString:@""];
+    hud_percent.frame = NSMakeRect(HUD_WIDTH - 24 - HUD_PERCENT_WIDTH, (HUD_HEIGHT - 18) / 2.0, HUD_PERCENT_WIDTH, 18);
+    hud_percent.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium];
+    hud_percent.textColor = NSColor.labelColor;
+    hud_percent.alignment = NSTextAlignmentRight;
+    [content addSubview:hud_percent];
 
     hud_error = [NSTextField labelWithString:@""];
     hud_error.frame = NSMakeRect(61, (HUD_HEIGHT - 18) / 2.0, HUD_WIDTH - 61 - 20, 18);
@@ -331,6 +181,8 @@ static void show_hud(NSString *display, int volume, int maximum, NSString *error
     }
     hud_error.hidden = error == nil;
     hud_bar.hidden = error != nil;
+    hud_percent.hidden = error != nil;
+    hud_percent.stringValue = [NSString stringWithFormat:@"%d%%", (int)lround(fraction * 100)];
     hud_bar.fraction = fraction;
     hud_bar.needsDisplay = YES;
 
@@ -393,7 +245,7 @@ static void apply_pending_keys(NSString *display) {
     }
     int current = 0;
     int maximum = 0;
-    if (read_volume(service, &current, &maximum) != 1) {
+    if (read_value(service, VCP_VOLUME, &current, &maximum) != 1) {
         NSLog(@"key ignored: %@ gave no valid DDC reply", display);
         show_hud_async(display, 0, 0, [NSString stringWithFormat:@"%@: no DDC reply", display]);
         CFRelease(service);
@@ -415,7 +267,7 @@ static void apply_pending_keys(NSString *display) {
         return;
     }
     int confirmed = -1;
-    if (set_and_confirm(service, target, &confirmed)) {
+    if (set_and_confirm(service, VCP_VOLUME, target, &confirmed)) {
         NSLog(@"%@ volume %d -> %d", display, current, confirmed);
         show_hud_async(display, confirmed, maximum, nil);
     } else {
@@ -474,32 +326,50 @@ static void start_background_app(void) {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 }
 
-static NSString *prompt_marker_path(void) {
-    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/io.github.rupesh-biswas.monivox.prompted"];
-}
-
-// AXIsProcessTrusted keeps its first answer for the life of a process, so while waiting the listener
-// exits and launchd starts a fresh one. The system prompt shows once per install (install.sh clears the marker).
-static int wait_for_permission(void) {
-    NSString *marker = prompt_marker_path();
-    if (![NSFileManager.defaultManager fileExistsAtPath:marker]) {
+// AXIsProcessTrusted keeps its first answer for the life of a process, so this one ends and the app starts the next.
+static int leave_without_permission(BOOL ask) {
+    if (ask) {
         NSDictionary *options = @{(__bridge id)kAXTrustedCheckOptionPrompt: @YES};
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
-        [NSFileManager.defaultManager createFileAtPath:marker contents:nil attributes:nil];
+        // The system prompt opens a moment later.
+        sleep(1);
     }
-    NSLog(@"waiting for permission: System Settings > Privacy & Security > Accessibility > Monivox");
-    sleep(10);
-    return 75;
+    return NO_PERMISSION;
 }
 
-static int run_key_listener(void) {
-    start_background_app();
+// Taking the permission from a running listener can freeze all input: https://developer.apple.com/forums/thread/844416
+// Only a refused second tap shows that for sure, so this tries one every two seconds and leaves at once.
+static void leave_when_permission_ends(void) {
+    static dispatch_source_t timer;
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC, NSEC_PER_SEC / 4);
+    dispatch_source_set_event_handler(timer, ^{
+        CFMachPortRef trial = CGEventTapCreate(kCGSessionEventTap, kCGTailAppendEventTap, kCGEventTapOptionDefault, MEDIA_KEYS, on_event, NULL);
+        if (trial == NULL) {
+            NSLog(@"the Accessibility permission is gone");
+            exit(NO_PERMISSION);
+        }
+        CFMachPortInvalidate(trial);
+        CFRelease(trial);
+    });
+    dispatch_resume(timer);
+}
+
+static int run_key_listener(BOOL ask) {
     if (!AXIsProcessTrusted()) {
-        return wait_for_permission();
+        return leave_without_permission(ask);
     }
-    ddc_queue = dispatch_queue_create("monivox.ddc", DISPATCH_QUEUE_SERIAL);
-    event_tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
-                                 CGEventMaskBit(NSEventTypeSystemDefined), on_event, NULL);
+    // Without the app nobody could switch the keys off.
+    static dispatch_source_t app;
+    app = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)getppid(), DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(app, ^{ exit(0); });
+    dispatch_resume(app);
+    if (getppid() == 1) {
+        return 0;
+    }
+    start_background_app();
+    ddc_queue = dispatch_queue_create("volume-keys.ddc", DISPATCH_QUEUE_SERIAL);
+    event_tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, MEDIA_KEYS, on_event, NULL);
     if (event_tap == NULL) {
         NSLog(@"event tap creation failed (Accessibility granted: %d)", AXIsProcessTrusted());
         return 5;
@@ -507,6 +377,7 @@ static int run_key_listener(void) {
     CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, event_tap, 0);
     CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopCommonModes);
     CGEventTapEnable(event_tap, true);
+    leave_when_permission_ends();
     NSLog(@"listening for volume keys (acts only while a monitor is the sound output)");
     [NSApp run];
     return 0;
@@ -542,7 +413,7 @@ static int run_cli(int argc, char **argv) {
     }
     int current = 0;
     int maximum = 0;
-    int status = read_volume(service, &current, &maximum);
+    int status = read_value(service, VCP_VOLUME, &current, &maximum);
     if (status != 1) {
         const char *reason = status == -1 ? "reports speaker volume as unsupported" : "gave no valid DDC reply; is DDC/CI on in its menu?";
         fprintf(stderr, "monivox: %s %s\n", name, reason);
@@ -558,7 +429,7 @@ static int run_cli(int argc, char **argv) {
     int is_relative = argv[1][0] == '+' || argv[1][0] == '-';
     int target = clamp(is_relative ? current + requested : requested, maximum);
     int confirmed = -1;
-    int ok = set_and_confirm(service, target, &confirmed);
+    int ok = set_and_confirm(service, VCP_VOLUME, target, &confirmed);
     CFRelease(service);
     if (!ok) {
         fprintf(stderr, "monivox: wrote %d but %s reads back %d\n", target, name, confirmed);
@@ -570,14 +441,14 @@ static int run_cli(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--keys") == 0) {
-        return run_key_listener();
+        return run_key_listener(argc > 2 && strcmp(argv[2], "--ask") == 0);
     }
     if (argc > 2 && strcmp(argv[1], "--hud") == 0) {
         return run_hud_preview(atoi(argv[2]));
     }
     if (argc > 1 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
         printf("usage: monivox [VOLUME | +STEP | -STEP]   read or set the sound-output monitor's speaker volume\n"
-               "       monivox --keys                    volume-key listener (installed as a login agent)\n"
+               "       monivox --keys [--ask]            volume-key listener (the app starts it)\n"
                "       monivox --hud VOLUME              preview the on-screen level\n");
         return 0;
     }
