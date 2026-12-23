@@ -399,7 +399,7 @@ if ('CommandEvent' in window) {
       <div><h3>Which Macs does it run on?</h3><p>Macs with Apple silicon and macOS 26 or later. Auto Brightness needs the light sensor of a MacBook. With the lid closed the sensor is covered, so the brightness stays where it is.</p></div>
       <div><h3>Why can my monitor only be dimmed?</h3><p>It does not answer DDC/CI. Turn that on in the monitor's own menu. Some docks, adapters and built-in HDMI ports block it, so try <span class="whole">USB-C</span> or DisplayPort. Two monitors of the same model look alike over the cable, so MoniVox only dims their picture and leaves their volume alone.</p></div>
       <div><h3>Why does it ask for Accessibility?</h3><p>Only for the volume keys. MoniVox has to catch them before macOS does, which macOS allows only for apps switched on there. It never listens to ordinary keystrokes. Before you take the permission away, switch the volume keys off in MoniVox: macOS can freeze keyboard and mouse when an app loses it while listening.</p></div>
-      <div><h3>Does it use the internet?</h3><p>The app itself never does. Only the install line downloads it, from GitHub.</p></div>
+      <div><h3>Does it use the internet?</h3><p>Only to update itself from GitHub: when you click, or once a day after you switch on automatic updates. It sends nothing about you or your Mac, but as with any website, GitHub sees your internet address.</p></div>
       <div><h3>Why does my monitor stop at 75% brightness?</h3><p>Some monitors refuse to go brighter when a computer asks. The likely reason: they first ask whether to use more power, with "No" preselected. Raise the brightness once with the monitor's own buttons, choose "Yes", then click <strong>Auto Set</strong>.</p></div>
       <div><h3>Can I use it with f.lux, Lunar or MonitorControl?</h3><p>Not at the same time. Two apps that change brightness or colors would undo each other's work.</p></div>
       <div><h3>What does it cost?</h3><p>Nothing. MoniVox is open source under the <a href="https://github.com/rupesh-biswas/monivox/blob/main/LICENSE">MIT license</a>.</p></div>
@@ -411,12 +411,14 @@ if ('CommandEvent' in window) {
 <section class="part install" id="install">
   <div class="wide">
     <h2>Install, update, remove</h2>
-    <p>Paste this line into Terminal and press Return. MoniVox starts now and at every login. The same line updates it later.</p>
+    <p>Paste this line into Terminal and press Return. MoniVox opens, and from then on it starts at every login.</p>
     <div class="line">
       <code id="line-again">/bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)"</code>
       <span class="copy"><button type="button" command="--copy" commandfor="line-again" aria-label="Copy the install line">Copy</button><span class="tip" role="status"></span></span>
     </div>
     <p>The line runs <a href="https://github.com/rupesh-biswas/monivox/blob/main/install.sh">a script you can read</a>. It downloads the app that GitHub built from the public source, checks its signature and puts it into your home folder.</p>
+    <h3>To update it</h3>
+    <p>Choose <strong>Check for Updates</strong> in the menu of MoniVox. Or switch on <strong>Update automatically</strong>: it then looks once a day and installs while the screens are off. The install line works too.</p>
     <h3>To remove it</h3>
     <p>Open the lid, connect your monitors and click <strong>Auto Set All Screens</strong>, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness:</p>
     <div class="line">

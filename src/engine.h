@@ -48,6 +48,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (readonly) NSArray<DMScreen *> *screens;
 @property (readonly) BOOL matching;
+// At least one screen is off.
+@property (readonly) BOOL asleep;
 @property (readonly) BOOL fading;
 @property (readonly) BOOL waiting;
 // Room light, below 0 when there is no reading.

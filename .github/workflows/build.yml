@@ -13,18 +13,20 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      P12_PASSWORD: throwaway
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build and sign with a throwaway certificate
-        env:
-          P12_PASSWORD: throwaway
         run: |
           dev/certificate.sh "$RUNNER_TEMP/throwaway.p12" > "$RUNNER_TEMP/certificate"
           dev/release.sh "$RUNNER_TEMP/throwaway.p12"
       - name: Install, update and remove it like a user
         run: dev/try.sh "$(cat "$RUNNER_TEMP/certificate")"
+      - name: Let the installed app update itself
+        run: dev/try-update.sh "$RUNNER_TEMP/throwaway.p12" "$(cat "$RUNNER_TEMP/certificate")"
 
   # A merge that keeps the version number releases nothing.
   version:

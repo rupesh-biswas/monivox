@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 enum Main {
-    static let lightNotice = Notification.Name("io.github.rupesh-biswas.monivox.light")
+    static let request = Notification.Name("\(Bundle.main.bundleIdentifier ?? appName).request")
     @MainActor static var ready = false
 
     @MainActor static func main() {
@@ -11,10 +11,10 @@ enum Main {
         switch arguments.first {
         case "selfcheck":
             exit(DMEngine.selfcheck())
-        case "light":
-            // For testing: the running app pretends this much room light until "light off".
+        case "light", "update":
+            // For testing: the running app pretends this much room light until "light off", or installs the newest version.
             DistributedNotificationCenter.default().postNotificationName(
-                lightNotice, object: arguments.dropFirst().first, userInfo: nil, deliverImmediately: true)
+                request, object: arguments.joined(separator: " "), userInfo: nil, deliverImmediately: true)
         default:
             openLog()
             ready = DMEngine.shared.load()
@@ -51,7 +51,10 @@ struct MoniVoxApp: App {
         .restorationBehavior(.disabled)
         .windowResizability(.contentMinSize)
         .defaultSize(width: 520, height: 760)
-        .commands { CommandGroup(replacing: .help) {} }
+        .commands {
+            CommandGroup(replacing: .help) {}
+            CommandGroup(after: .appInfo) { Button("Check for Updates…") { Updates.shared.check() } }
+        }
 
         MenuBarExtra(appName, systemImage: "display.2", isInserted: $menuBarIcon) {
             MenuContent()
@@ -65,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var showWindow: () -> Void = {}
     private let engine = DMEngine.shared
     private var stopRequest: DispatchSourceSignal?
+    private var replaced = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Two copies would fight over the screens, so a second one leaves.
@@ -80,16 +84,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         engine.start()
         VolumeKeys.shared.start(asking: true)
+        Updates.shared.start()
 
         signal(SIGTERM, SIG_IGN)
         stopRequest = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         // Quitting inside the handler would block the main queue that the last monitor changes need.
-        stopRequest?.setEventHandler { RunLoop.main.perform { NSApp.terminate(nil) } }
+        stopRequest?.setEventHandler {
+            RunLoop.main.perform {
+                MainActor.assumeIsolated {
+                    self.replaced = Updates.shared.installing
+                    // An open alert would refuse to let the app end.
+                    NSApp.windows.forEach { $0.preventsApplicationTerminationWhenModal = false }
+                    NSApp.terminate(nil)
+                }
+            }
+        }
         stopRequest?.resume()
 
-        DistributedNotificationCenter.default().addObserver(forName: Main.lightNotice, object: nil, queue: .main) { note in
-            let lux = Double(note.object as? String ?? "") ?? -1
-            MainActor.assumeIsolated { DMEngine.shared.pretendLux(lux) }
+        DistributedNotificationCenter.default().addObserver(forName: Main.request, object: nil, queue: .main) { note in
+            let words = (note.object as? String ?? "").split(separator: " ")
+            MainActor.assumeIsolated {
+                if words.first == "update" {
+                    Updates.shared.install()
+                } else {
+                    DMEngine.shared.pretendLux(Double(words.last ?? "") ?? -1)
+                }
+            }
         }
     }
 
@@ -110,6 +130,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         VolumeKeys.shared.stop()
+        // The next version takes the screens over as they are, so they do not change twice.
+        if replaced {
+            return .terminateNow
+        }
+        Updates.shared.cancel()
         engine.stop { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }

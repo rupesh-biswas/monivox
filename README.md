@@ -12,10 +12,12 @@ Copy this line, paste it into Terminal and press Return:
 /bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)"
 ```
 
-MoniVox starts now and at every login. Open it from Spotlight or from the two screens in the menu bar. Run the same line again to update.
+MoniVox opens, and from then on it starts at every login. You find it in Spotlight and behind the two screens in the menu bar.
 
 - **It needs** a Mac with Apple silicon and macOS 26 or later.
-- **[The script](install.sh)** downloads the app that GitHub built from this source, checks its signature and puts it into your home folder. The app itself never uses the network.
+- **[The script](install.sh)** downloads the app that GitHub built from this source, checks its signature and puts it into your home folder.
+- **To update,** choose **Check for Updates…** in its menu. Or switch on **Update automatically** at the end of the Screens tab: MoniVox then looks once a day and installs while the screens are off. The install line works too, and version 0.4 needs it once.
+- **It uses the internet** only for these updates. It sends nothing about you or your Mac, but as with any website, GitHub sees your internet address.
 - **From version 0.1 or the `displaymatch` tool:** the same line replaces them and leaves the volume keys on. The app matches your screens anew.
 
 To remove it, open the lid, connect your monitors and click **Auto Set All Screens**, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness. Your match and the log stay in your Library folder.
@@ -96,6 +98,7 @@ DDC/CI is how a computer talks to a monitor over the display cable. Most monitor
 | The volume keys do nothing on a monitor | Switch on **Volume Keys for Monitors** in the Sound tab and allow MoniVox in Accessibility settings. |
 | They still do nothing, although MoniVox is allowed there | That entry belongs to an earlier copy. Switch the keys off, remove MoniVox from the list with the minus button, then switch the keys on again. |
 | A monitor stops at about 75% | See the next section. |
+| An update fails | MoniVox says why. Run the install line again, which does the same from Terminal. |
 | Zoom keeps its own microphone | Apps with their own sound settings keep the device chosen there. |
 | Anything else | `~/Library/Logs/MoniVox.log` says what the app tried. |
 
@@ -125,6 +128,7 @@ APP=build/MoniVox.app/Contents/MacOS/MoniVox
 $APP selfcheck        # light curve, waiting times, arranging, units and the macOS interfaces
 $APP light 20         # the running app pretends the room has 20 lux
 $APP light off        # back to the real sensor
+$APP update           # the running app installs the newest version
 ```
 
 | File in `src/` | What it does |
@@ -134,6 +138,7 @@ $APP light off        # back to the real sensor
 | `ddc.h`, `ddc.m` | Talking to a monitor over DDC/CI; every write is read back before it counts |
 | `volume-keys.m` | The volume keys, the on-screen level and the `monivox` command |
 | `app.swift`, `window.swift`, `sound.swift` | The window and the menu bar |
+| `updates.swift` | Newer versions; the app carries a copy of `install.sh`, which finds and installs them |
 
 **To release,** raise the version in `src/Info.plist` and merge. GitHub [builds and signs the app](.github/workflows/build.yml), installs, updates and removes it on a fresh Mac, then publishes it. The signing key exists only as a secret of this repository.
 
