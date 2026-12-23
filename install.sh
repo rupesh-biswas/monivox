@@ -177,13 +177,19 @@ install_app() {
         reset_permission
         echo "New signature: if you use the volume keys, switch on $NAME in Accessibility settings again."
     fi
-    # Moved, not copied, so Spotlight shows one app.
-    if ! { rm -rf "$FIRST_APP" "$APP" && mv "$1" "$APP"; }; then
+    # Moved aside, not deleted, so a failure leaves a whole app. Moved in, not copied, so Spotlight shows one.
+    local old="$1.old"
+    if ! { { [[ ! -d "$before" ]] || mv "$before" "$old"; } && mv "$1" "$APP"; }; then
+        [[ -d "$before" || ! -d "$old" ]] || mv "$old" "$before" || true
+        # Said first, because the app reads it when it starts.
+        print -u2 "macOS did not let $APP be replaced. Look in System Settings > Privacy & Security > App Management."
         if [[ -d "$APP" ]]; then
             start_app || true
+            [[ "${2:-}" == quietly ]] || open_window
         fi
-        fail "macOS did not let $APP be replaced."
+        exit 1
     fi
+    rm -rf "$old" || true
     cat > "$AGENTS/$ID.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -209,7 +215,7 @@ PLIST
 
 # usage: update_app <this app> <empty folder> [quietly]. The new version replaces the old one itself, so every release can change how.
 update_app() {
-    [[ "$1" -ef "$APP" ]] || fail "$NAME can update itself only in $APP. Use the install line from the README."
+    [[ "$1" -ef "$APP" ]] || fail "$NAME can update itself only as $APP. Quit it, move it there, then open it again."
     local version
     version="$(newest_version)"
     if ! is_newer "$version" "$1"; then
@@ -217,8 +223,11 @@ update_app() {
         return
     fi
     download_app "$2"
+    [[ -d "$1" ]] || fail "$NAME was removed. Nothing was changed."
     # What arrived counts, not what was announced.
     is_newer "$(version_of "$2/$NAME.app")" "$1" || fail "The download is not newer. Nothing was changed."
+    # The app waits for this word: whoever ends it from now on is the installer.
+    echo "Installing $NAME…"
     /bin/zsh -f "$2/$NAME.app/Contents/Resources/install.sh" install "${3:-}"
 }
 

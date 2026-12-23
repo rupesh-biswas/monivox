@@ -16,7 +16,7 @@ MoniVox opens, and from then on it starts at every login. You find it in Spotlig
 
 - **It needs** a Mac with Apple silicon and macOS 26 or later.
 - **[The script](install.sh)** downloads the app that GitHub built from this source, checks its signature and puts it into your home folder.
-- **To update,** choose **Check for Updates…** in its menu. Or switch on **Update automatically** at the end of the Screens tab: MoniVox then looks once a day and installs while the screens are off. The install line works too, and version 0.4 needs it once.
+- **To update,** choose **Check for Updates…** in its menu. Or switch on **Update automatically** at the end of the Screens tab: MoniVox then looks for a new version once a day, soon after the screens go off, and installs it. The install line works too, and version 0.4 needs it once.
 - **It uses the internet** only for these updates. It sends nothing about you or your Mac, but as with any website, GitHub sees your internet address.
 - **From version 0.1 or the `displaymatch` tool:** the same line replaces them and leaves the volume keys on. The app matches your screens anew.
 

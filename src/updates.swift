@@ -8,32 +8,47 @@ final class Updates: ObservableObject {
     static let shared = Updates()
     private static let lastTryKey = "lastUpdateTry"
     private static let earlierVersionKey = "earlierVersion"
+    private static let quietlyKey = "updatedQuietly"
 
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
     @Published private(set) var busy = false
     @Published private(set) var newer: String?
-    // Why the last automatic update failed.
+    // Why the last update failed.
     @Published private(set) var problem: String?
     @Published private(set) var answer = (title: "", text: "")
     @Published var showsAnswer = false
-    // Until this ends, a request to stop comes from the installer.
-    private(set) var installing = false
+    // Only somebody who asked for an update is told about it afterwards.
+    private var quietly = false
+    // A late answer would wait in a closed window until it is old.
+    fileprivate var windowClosed = false
     private var installer: Process?
+    // A file, because the app ends in the middle of an update, and a pipe without a reader would end the installer too.
+    private let file = NSTemporaryDirectory() + "\(Bundle.main.bundleIdentifier ?? appName).txt"
 
     func start() {
         let defaults = UserDefaults.standard
-        if let earlier = defaults.string(forKey: Self.earlierVersionKey), earlier != version {
-            show("\(appName) was updated.", "\(version) replaced \(earlier).")
+        if let earlier = defaults.string(forKey: Self.earlierVersionKey) {
+            defaults.removeObject(forKey: Self.earlierVersionKey)
+            quietly = defaults.bool(forKey: Self.quietlyKey)
+            if earlier == version {
+                NSLog("installer: %@", lastWords)
+                notReplaced(false, lastWords)
+            } else if !quietly {
+                show("\(appName) was updated.", "\(version) replaced \(earlier).")
+            }
         }
-        defaults.removeObject(forKey: Self.earlierVersionKey)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Updates.shared.screensWentDark() }
         }
     }
 
     func check() {
+        windowClosed = false
         run("look") { worked, words in
             self.newer = worked && !words.isEmpty ? words : nil
+            if worked {
+                self.problem = nil
+            }
             if let newer = self.newer {
                 self.show("\(appName) \(newer) is available.", "You have \(self.version). To update, \(appName) restarts, which takes a few seconds.")
             } else if worked {
@@ -48,22 +63,35 @@ final class Updates: ObservableObject {
         guard !busy else {
             return
         }
-        installing = true
-        // Only somebody who asked for it is told about it afterwards.
-        UserDefaults.standard.set(quietly ? nil : version, forKey: Self.earlierVersionKey)
-        run(quietly ? "update quietly" : "update") { worked, words in
-            // Whoever gets here was not replaced.
-            self.installing = false
-            self.newer = nil
-            self.problem = worked ? nil : words
-            if !quietly {
-                self.show(worked ? "\(appName) is up to date." : "\(appName) wasn’t updated.", words)
-            }
+        self.quietly = quietly
+        run(quietly ? "update quietly" : "update", then: notReplaced)
+    }
+
+    // The installer ended or started the app again, and it is still this version.
+    private func notReplaced(_ worked: Bool, _ words: String) {
+        newer = nil
+        problem = worked ? nil : words
+        if !quietly {
+            show(worked ? "\(appName) is up to date." : "\(appName) wasn’t updated.", words)
         }
+    }
+
+    // True when the installer ends the app: it says "Installing" just before. Then the next start needs a note.
+    func handOver() -> Bool {
+        guard installer != nil, lines.contains(where: { $0.hasPrefix("Installing") }) else {
+            return false
+        }
+        let defaults = UserDefaults.standard
+        defaults.set(version, forKey: Self.earlierVersionKey)
+        defaults.set(quietly, forKey: Self.quietlyKey)
+        // The app ends right after this.
+        defaults.synchronize()
+        return true
     }
 
     // Without this, an app that was quit during a download would come back by itself.
     func cancel() {
+        installer?.terminationHandler = nil
         installer?.terminate()
     }
 
@@ -94,10 +122,18 @@ final class Updates: ObservableObject {
 
     private func show(_ title: String, _ text: String) {
         answer = (title, text)
-        showsAnswer = true
+        showsAnswer = !windowClosed
+    }
+
+    private var lines: [Substring] {
+        (try? String(contentsOfFile: file, encoding: .utf8))?.split(separator: "\n") ?? []
     }
 
     // The last line that the installer writes is its answer.
+    private var lastWords: String {
+        String(lines.last ?? "")
+    }
+
     private func run(_ task: String, then done: @escaping (_ worked: Bool, _ words: String) -> Void) {
         guard !busy else {
             return
@@ -111,8 +147,6 @@ final class Updates: ObservableObject {
             self.busy = false
             done(worked, words)
         }
-        // A file, because the app ends in the middle of an update, and a pipe without a reader would end the installer too.
-        let file = NSTemporaryDirectory() + "\(Bundle.main.bundleIdentifier ?? appName).txt"
         FileManager.default.createFile(atPath: file, contents: nil)
         let installer = Process()
         installer.executableURL = URL(filePath: "/bin/zsh")
@@ -120,9 +154,8 @@ final class Updates: ObservableObject {
         installer.standardOutput = FileHandle(forWritingAtPath: file)
         installer.standardError = installer.standardOutput
         installer.terminationHandler = { ended in
-            let lines = (try? String(contentsOfFile: file, encoding: .utf8))?.split(separator: "\n") ?? []
-            let words = String(lines.last ?? "")
-            DispatchQueue.main.async { MainActor.assumeIsolated { finish(ended.terminationStatus == 0, words) } }
+            let worked = ended.terminationStatus == 0
+            DispatchQueue.main.async { MainActor.assumeIsolated { finish(worked, self.lastWords) } }
         }
         do {
             try installer.run()
@@ -140,7 +173,7 @@ struct UpdateRows: View {
     var body: some View {
         Toggle(isOn: $automatic) {
             Text("Update automatically")
-            Text("Looks for a new version once a day and installs it while the screens are off.")
+            Text("Once a day, soon after the screens go off, looks for a new version and installs it.")
         }
         LabeledContent {
             if updates.busy {
@@ -178,5 +211,7 @@ struct UpdateAnswer: ViewModifier {
         } message: {
             Text(updates.answer.text)
         }
+        .onAppear { updates.windowClosed = false }
+        .onDisappear { updates.windowClosed = true }
     }
 }

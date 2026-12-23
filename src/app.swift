@@ -68,7 +68,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var showWindow: () -> Void = {}
     private let engine = DMEngine.shared
     private var stopRequest: DispatchSourceSignal?
-    private var replaced = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Two copies would fight over the screens, so a second one leaves.
@@ -86,17 +85,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         VolumeKeys.shared.start(asking: true)
         Updates.shared.start()
 
+        // An open alert would refuse to let the app end.
+        NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: nil) { _ in
+            DispatchQueue.main.async {
+                NSApp.windows.forEach { $0.preventsApplicationTerminationWhenModal = false }
+            }
+        }
+
         signal(SIGTERM, SIG_IGN)
         stopRequest = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         // Quitting inside the handler would block the main queue that the last monitor changes need.
         stopRequest?.setEventHandler {
             RunLoop.main.perform {
-                MainActor.assumeIsolated {
-                    self.replaced = Updates.shared.installing
-                    // An open alert would refuse to let the app end.
-                    NSApp.windows.forEach { $0.preventsApplicationTerminationWhenModal = false }
-                    NSApp.terminate(nil)
-                }
+                MainActor.assumeIsolated { NSApp.terminate(nil) }
             }
         }
         stopRequest?.resume()
@@ -131,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         VolumeKeys.shared.stop()
         // The next version takes the screens over as they are, so they do not change twice.
-        if replaced {
+        if Updates.shared.handOver() {
             return .terminateNow
         }
         Updates.shared.cancel()
