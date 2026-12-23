@@ -85,6 +85,11 @@ jobs:
         run: dev/publish.sh "$TAG"
       - name: Install the published app with the line from the README
         run: |
+          # For a moment "latest" can still mean the release before.
+          for try in {1..30}; do
+            [[ "$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest")" != */"$TAG" ]] || break
+            sleep 2
+          done
           /bin/zsh -c "$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/install.sh")"
           installed="$(plutil -extract CFBundleShortVersionString raw ~/Applications/*.app/Contents/Info.plist)"
           echo "The published app is v$installed."

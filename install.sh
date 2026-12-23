@@ -171,6 +171,8 @@ install_app() {
     if [[ -d "$before" && ! -e "$before/Contents/MacOS/volume-keys" ]]; then
         defaults write "$ID" volumeKeys -bool true
     fi
+    # The old app ends here, so no failure may end this script before an app runs again.
+    set +e
     stop_app "$ID" "$APP/Contents/MacOS/$NAME"
     remove_displaymatch
     if [[ -n "$new_signature" ]]; then
@@ -180,16 +182,16 @@ install_app() {
     # Moved aside, not deleted, so a failure leaves a whole app. Moved in, not copied, so Spotlight shows one.
     local old="$1.old"
     if ! { { [[ ! -d "$before" ]] || mv "$before" "$old"; } && mv "$1" "$APP"; }; then
-        [[ -d "$before" || ! -d "$old" ]] || mv "$old" "$before" || true
-        # Said first, because the app reads it when it starts.
+        [[ -d "$before" || ! -d "$old" ]] || mv "$old" "$before"
+        # The app reads the last line when it starts.
         print -u2 "macOS did not let $APP be replaced. Look in System Settings > Privacy & Security > App Management."
         if [[ -d "$APP" ]]; then
-            start_app || true
+            start_app 2>/dev/null
             [[ "${2:-}" == quietly ]] || open_window
         fi
         exit 1
     fi
-    rm -rf "$old" || true
+    rm -rf "$old"
     cat > "$AGENTS/$ID.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -286,6 +288,8 @@ main() {
         return
     fi
     folder="$(mktemp -d)"
+    # Without it, zsh skips the trap when a command fails inside a function.
+    setopt posix_traps
     trap "rm -rf '$folder'" EXIT
     if [[ "$task" == update ]]; then
         update_app "$inside" "$folder" "${2:-}"
