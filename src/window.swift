@@ -122,7 +122,7 @@ final class Model: ObservableObject {
         switch engine.mode {
         case .best: "Each screen on its own: as bright as it can be in this room, in its own colors. Choose Best View again to undo changes made by hand."
         case .default: "Every screen has the settings from before \(appName). Your match and your changes are kept for later."
-        default: "All screens look alike and follow the light in the room. Choose Auto Set again to undo changes made by hand."
+        default: "All screens are equally bright and follow the light in the room. Choose Auto Set again to undo changes made by hand."
         }
     }
 

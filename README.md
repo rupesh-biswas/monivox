@@ -20,7 +20,7 @@ MoniVox opens, and from then on it starts at every login. You find it in Spotlig
 - **It uses the internet** only for these updates. It sends nothing about you or your Mac, but as with any website, GitHub sees your internet address.
 - **From version 0.1 or the `displaymatch` tool:** the same line replaces them and leaves the volume keys on. The app matches your screens anew.
 
-To remove it, open the lid, connect your monitors and choose **Default**, which gives every screen its earlier settings back. Then run this. Your match and the log stay in your Library folder.
+To remove it, open the lid, connect your monitors and choose **Default**, which gives every screen its earlier settings back. Then run this. Your match and the log stay in your Library folder, so a later install starts at Default until you choose another button.
 
 ```sh
 /bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)" - uninstall
@@ -37,7 +37,7 @@ To remove it, open the lid, connect your monitors and choose **Default**, which 
 
   | Button | What every screen does |
   |---|---|
-  | **Auto Set** | Easy on the eyes: all look alike, matched to the light in the room |
+  | **Auto Set** | Easy on the eyes: all equally bright, matched to the light in the room |
   | **Best View** | Each on its own: as bright as it can be in this room, in its own colors. In a lit room that is its maximum, in the dark a comfortable level |
   | **Default** | The settings from before MoniVox: brightness, color, True Tone, macOS auto-brightness and Monitor Settings |
 
@@ -114,7 +114,7 @@ DDC/CI is how a computer talks to a monitor over the display cable. Most monitor
 
 Some monitors refuse to go brighter when a computer asks. A Dell S2725QC stops at 75%. The likely reason is in its manual: the first time the brightness goes above the default level, the monitor asks whether to use more power, with "No" preselected. EU rules ask for such a question (Regulation (EU) 2019/2021, Annex II). An app cannot answer it.
 
-Raise the brightness once with the monitor's own buttons, choose "Yes", then click **Auto Set**. The manual says the question does not come back the next time. Until then the app matches the other screens to what the monitor accepts.
+Raise the brightness once with the monitor's own buttons, choose "Yes", then click **Auto Set** or **Best View** next to that monitor. The manual says the question does not come back the next time. Until then the app matches the other screens to what the monitor accepts.
 
 ## Limits
 

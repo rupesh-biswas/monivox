@@ -861,7 +861,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     NSNumber *limit = _limits[view.name];
     if (_matching && limit != nil && value > limit.intValue - 1) {
         view.percent = limit.intValue;
-        view.problem = view.problem ?: [NSString stringWithFormat:@"This monitor stops near %@%%. If it asks about power use, choose Yes with its own buttons, then click Auto Set.", limit];
+        view.problem = view.problem ?: [NSString stringWithFormat:@"This monitor stops near %@%%. If it asks about power use, choose Yes with its own buttons, then click %@.", limit, self.best ? @"Best View" : @"Auto Set"];
     }
     if ([entry[@"held"] boolValue]) {
         view.before = [NSString stringWithFormat:@"%@%%", entry[@"before"]];
@@ -873,7 +873,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     BOOL below = _matching && confirmed.intValue == 0 && value < -0.5;
     view.setting = [NSString stringWithFormat:below ? @"%@%%, dimmed further by the Mac" : @"%@%%", confirmed];
     BOOL settled = _matching && !self.fading && _wanted[view.name] == nil;
-    BOOL changed_outside = settled && abs(confirmed.intValue - (int)MAX(0, lround(value))) > 1;
+    BOOL changed_outside = settled && abs(confirmed.intValue - (int)clamp(lround(value), 0, limit ? limit.doubleValue : 100)) > 1;
     view.adjusted = view.adjusted || changed_outside;
 }
 
