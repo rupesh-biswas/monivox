@@ -11,6 +11,8 @@
 #define LIT_LUX 250.0
 #define NIGHT_NITS 50.0
 #define DAY_NITS 140.0
+// Best View in a dark room: what the sRGB standard has a screen show in dim light.
+#define BEST_NIGHT_NITS 80.0
 #define LOWEST_NITS 20.0
 #define MAC_NITS 600.0
 #define MONITOR_NITS 350.0
@@ -535,6 +537,8 @@ static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *read_options(NSSt
     RoomWatch _watch;
     NSString *_layout;
     NSArray<NSValue *> *_places;
+    // Where Best View is between night and day, 0 until it has looked at the room.
+    double _bestNits;
     // Mac light as last set by this app, and as last seen after somebody else changed it.
     float _macSet;
     float _macMoved;
@@ -647,8 +651,18 @@ static NSString *state_path(void) {
     return [_state[@"auto"] boolValue];
 }
 
+- (DMMode)mode {
+    return [_state[@"mode"] integerValue];
+}
+
+- (BOOL)best {
+    return self.mode == DMModeBest;
+}
+
+// Best View moves on the same scale from night to day, but leaves the matched light alone.
 - (double)nits {
-    return [_state[@"nits"] doubleValue];
+    double matched = [_state[@"nits"] doubleValue];
+    return !self.best ? matched : _bestNits > 0 ? _bestNits : clamp(matched, NIGHT_NITS, DAY_NITS);
 }
 
 - (double)pace {
@@ -690,12 +704,20 @@ static double hand_level(double nits) {
     return clamp(log(nits / NIGHT_NITS) / log(DAY_NITS / NIGHT_NITS), 0, 1);
 }
 
+// What a screen shows on its own: from a comfortable night to all it can by day.
+static double best_nits(double most, double nits) {
+    return MIN(most, BEST_NIGHT_NITS * pow(most / BEST_NIGHT_NITS, hand_level(nits)));
+}
+
 // What a screen shows when all are set to `nits`, its hand correction included.
 static double with_hand(NSDictionary *entry, double nits) {
     return nits * exp2(between([entry[@"night"] doubleValue], [entry[@"day"] doubleValue], hand_level(nits)));
 }
 
 - (double)nitsFor:(NSDictionary *)entry {
+    if (self.best) {
+        return best_nits([entry[@"most"] doubleValue], self.nits) * exp2([entry[@"bestHand"] doubleValue]);
+    }
     return with_hand(entry, self.nits);
 }
 
@@ -744,16 +766,25 @@ static double with_hand(NSDictionary *entry, double nits) {
 }
 
 - (NSString *)limitingScreen {
+    if (self.best) {
+        return nil;
+    }
     NSString *name = nil;
     double ceiling = [self findCeiling:&name];
     return self.nits > ceiling * 0.98 ? name : nil;
 }
 
 - (double)nitsForRoom:(double)lux {
+    if (self.best) {
+        return nits_for_room(lux, NIGHT_NITS, DAY_NITS);
+    }
     return nits_for_room(lux, [_state[@"night"] doubleValue], [_state[@"day"] doubleValue]);
 }
 
 - (double)reachable:(double)nits {
+    if (self.best) {
+        return clamp(nits, NIGHT_NITS, DAY_NITS);
+    }
     return clamp(nits, self.lowestNits, self.highestNits);
 }
 
@@ -779,9 +810,12 @@ static double with_hand(NSDictionary *entry, double nits) {
             view.highest = [named_size(highest) stringByAppendingString:in_use ? @", in use" : @", not in use"];
         }
         view.problem = _problems[name];
-        view.warmth = [entry[@"warmth"] integerValue];
+        view.warmth = [self warmthOf:entry];
         BOOL moved = fabs([entry[@"night"] doubleValue]) > 0.02 || fabs([entry[@"day"] doubleValue]) > 0.02;
         view.adjusted = moved || (entry != nil && ![entry[@"warmth"] isEqual:entry[@"autoWarmth"]]);
+        if (self.best) {
+            view.adjusted = fabs([entry[@"bestHand"] doubleValue]) > 0.02 || view.warmth != 0;
+        }
         if (view.builtIn) {
             [self describeMac:view entry:entry screen:screen];
         } else if (entry != nil) {
@@ -790,6 +824,10 @@ static double with_hand(NSDictionary *entry, double nits) {
         [all addObject:view];
     }
     return all;
+}
+
+- (NSInteger)warmthOf:(NSDictionary *)entry {
+    return [entry[self.best ? @"bestWarmth" : @"warmth"] integerValue];
 }
 
 // Settings shown are read back from the screen, not what the app meant to set.
@@ -815,13 +853,13 @@ static double with_hand(NSDictionary *entry, double nits) {
     if (view.softwareOnly) {
         view.percent = value * 100;
         view.lowestPercent = 100 * lowest_value(entry[@"kind"]);
-        view.setting = [NSString stringWithFormat:@"%.0f%%", value * 100];
+        view.setting = [NSString stringWithFormat:@"%.0f%%", _matching ? value * 100 : 100];
         return;
     }
     view.options = [self optionsOf:view.name];
     view.percent = MAX(0, value);
     NSNumber *limit = _limits[view.name];
-    if (limit != nil && value > limit.intValue - 1) {
+    if (_matching && limit != nil && value > limit.intValue - 1) {
         view.percent = limit.intValue;
         view.problem = view.problem ?: [NSString stringWithFormat:@"This monitor stops near %@%%. If it asks about power use, choose Yes with its own buttons, then click Auto Set.", limit];
     }
@@ -832,7 +870,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     if (confirmed == nil) {
         return;
     }
-    BOOL below = confirmed.intValue == 0 && value < -0.5;
+    BOOL below = _matching && confirmed.intValue == 0 && value < -0.5;
     view.setting = [NSString stringWithFormat:below ? @"%@%%, dimmed further by the Mac" : @"%@%%", confirmed];
     BOOL settled = _matching && !self.fading && _wanted[view.name] == nil;
     BOOL changed_outside = settled && abs(confirmed.intValue - (int)MAX(0, lround(value))) > 1;
@@ -917,7 +955,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     [self announce];
 }
 
-// -- Monitor settings: changed only by hand or by Auto Set. The monitor stores them, so quitting leaves them.
+// -- Monitor settings: changed only by hand, put back by Auto Set and Default. The monitor stores them, so quitting leaves them.
 
 - (nullable NSArray<DMOption *> *)optionsOf:(NSString *)name {
     NSDictionary *found = _options[name];
@@ -993,6 +1031,14 @@ static double with_hand(NSDictionary *entry, double nits) {
         [self ask:name for:before];
     }
     [self announce];
+}
+
+- (void)undoOptions:(NSString *)name {
+    NSDictionary *before = [self entryFor:name][@"options"];
+    if (before != nil) {
+        [_undoing addObject:name];
+        [self ask:name for:before];
+    }
 }
 
 - (void)setOption:(NSString *)code to:(NSInteger)value forScreen:(NSString *)name {
@@ -1186,7 +1232,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     } else {
         picture = value;
     }
-    [self setTable:screen level:(float)picture warmth:[entry[@"warmth"] intValue]];
+    [self setTable:screen level:(float)picture warmth:(int)[self warmthOf:entry]];
 }
 
 - (void)applyAll {
@@ -1196,7 +1242,11 @@ static double with_hand(NSDictionary *entry, double nits) {
 }
 
 - (void)changeNits:(double)nits {
-    _state[@"nits"] = @([self reachable:nits]);
+    if (self.best) {
+        _bestNits = [self reachable:nits];
+    } else {
+        _state[@"nits"] = @([self reachable:nits]);
+    }
     [self applyAll];
     [self saveSoon];
     [self announce];
@@ -1223,7 +1273,9 @@ static double with_hand(NSDictionary *entry, double nits) {
             return NO;
         }
     }
-    set_true_tone([entry[@"trueTone"] boolValue]);
+    // Matching needs a steady white. On its own the Mac keeps what was chosen for it.
+    NSNumber *own = entry[@"bestTrueTone"] ?: entry[@"before"][@"trueTone"];
+    set_true_tone([self.best ? own : entry[@"trueTone"] boolValue]);
     if (set_auto(mac, false) != 0) {
         NSLog(@"FAILED: cannot pause macOS auto-brightness");
     }
@@ -1247,6 +1299,22 @@ static double with_hand(NSDictionary *entry, double nits) {
         entry[@"held"] = @(error != 0);
         NSLog(@"Mac back to its own settings: %@", error == 0 ? @"done" : @"FAILED");
         [self save];
+    }
+}
+
+// Its own settings go first, because a picture mode brings its own brightness.
+- (void)releaseMonitor:(NSScreen *)screen {
+    [self undoOptions:screen.localizedName];
+    [self readMonitor:screen then:^{
+        [self sendBefore:screen];
+        [self waitForMonitors:50 then:^{ [self announce]; }];
+    }];
+}
+
+- (void)sendBefore:(NSScreen *)screen {
+    NSDictionary *entry = [self entryFor:screen.localizedName];
+    if (!_matching && [entry[@"kind"] isEqualToString:@"ddc"] && [entry[@"held"] boolValue]) {
+        [self send:screen.localizedName percent:[entry[@"before"] intValue]];
     }
 }
 
@@ -1294,7 +1362,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     }
     entry[@"steps"] = @(steps);
     _confirmed[name] = @(percent);
-    if (![entry[@"held"] boolValue]) {
+    if (_matching && ![entry[@"held"] boolValue]) {
         entry[@"before"] = @(percent);
         entry[@"held"] = @YES;
         [self save];
@@ -1304,7 +1372,7 @@ static double with_hand(NSDictionary *entry, double nits) {
 - (void)readMonitors {
     for (NSScreen *screen in NSScreen.screens) {
         NSDictionary *entry = [self entryFor:screen.localizedName];
-        if (_matching && _wanted[screen.localizedName] == nil && [entry[@"kind"] isEqualToString:@"ddc"]) {
+        if (_wanted[screen.localizedName] == nil && [entry[@"kind"] isEqualToString:@"ddc"]) {
             [self readMonitor:screen then:^{}];
         }
     }
@@ -1356,11 +1424,16 @@ static double with_hand(NSDictionary *entry, double nits) {
     [_confirmed removeAllObjects];
     [_problems removeAllObjects];
     [self readRoom];
-    if (!external) {
+    if (!external || self.mode == DMModeDefault) {
         _matching = NO;
         CGDisplayRestoreColorSyncSettings();
         [_applied removeAllObjects];
         [self releaseMac];
+        for (NSScreen *screen in NSScreen.screens) {
+            if (!is_mac(screen)) {
+                [self releaseMonitor:screen];
+            }
+        }
         [self announce];
         return;
     }
@@ -1382,8 +1455,12 @@ static double with_hand(NSDictionary *entry, double nits) {
     [self announce];
 }
 
+- (BOOL)followsRoom {
+    return self.autoOn || self.best;
+}
+
 - (void)matchRoomNow {
-    [self changeNits:self.autoOn && _lux >= 0 ? [self nitsForRoom:_lux] : self.nits];
+    [self changeNits:self.followsRoom && _lux >= 0 ? [self nitsForRoom:_lux] : self.nits];
 }
 
 // -- Room light
@@ -1423,7 +1500,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     if (++_samples % RETRY_SAMPLES == 0) {
         [self retryMonitors];
     }
-    if (!_matching || !self.autoOn || _lux < 0 || self.fading) {
+    if (!_matching || !self.followsRoom || _lux < 0 || self.fading) {
         _watch = (RoomWatch){0, 0};
     } else {
         double wanted = [self reachable:[self nitsForRoom:_lux]];
@@ -1441,6 +1518,8 @@ static double with_hand(NSDictionary *entry, double nits) {
         BOOL silent = _problems[name] != nil && _confirmed[name] == nil && _wanted[name] == nil && !is_mac(screen);
         if (_matching && silent) {
             [self readMonitor:screen then:^{ [self applyScreen:screen]; }];
+        } else if (self.mode == DMModeDefault && silent) {
+            [self releaseMonitor:screen];
         }
     }
 }
@@ -1476,7 +1555,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     return fabs(log2(linear / _macSet)) > 0.03 ? linear : 0;
 }
 
-// Brightness keys reach only the Mac, so give every screen the same change.
+// Brightness keys reach only the Mac, so matched screens get the same change.
 - (void)followBrightnessKeys {
     float linear = [self macChangedOutside];
     BOOL settled = linear > 0 && fabsf(linear - _macMoved) < 0.001f;
@@ -1488,6 +1567,11 @@ static double with_hand(NSDictionary *entry, double nits) {
     }
     NSScreen *mac = [self macScreen];
     double wanted = linear * MAC_NITS;
+    if (self.best) {
+        NSLog(@"brightness keys: Mac at %.0f nits", wanted);
+        [self setNits:wanted forScreen:mac.localizedName];
+        return;
+    }
     double hand = log2([self nitsFor:[self entryFor:mac.localizedName]] / self.nits);
     NSLog(@"brightness keys: Mac at %.0f nits, the other screens follow", wanted);
     [self setAllNits:wanted / exp2(hand)];
@@ -1549,6 +1633,17 @@ static double with_hand(NSDictionary *entry, double nits) {
     [self announce];
 }
 
+- (void)setMode:(DMMode)mode {
+    if (mode == self.mode) {
+        return;
+    }
+    _state[@"mode"] = @(mode);
+    _bestNits = 0;
+    [self save];
+    NSLog(@"mode: %@", @[@"matched", @"every screen at its best", @"default, every screen as it was"][mode]);
+    [self findScreens];
+}
+
 - (void)pretendLux:(double)lux {
     _pretendLux = lux;
     NSLog(lux >= 0 ? @"pretending %.0f lux" : @"back to the real sensor", lux);
@@ -1584,11 +1679,15 @@ static double with_hand(NSDictionary *entry, double nits) {
     }
     double most = [entry[@"most"] doubleValue];
     double wanted = clamp(nits, light_of(kind, most, lowest_value(kind)), [self mostNitsOf:name]);
-    double night = [entry[@"night"] doubleValue];
-    double day = [entry[@"day"] doubleValue];
-    solve_ends(&night, &day, hand_level(self.nits), log2(wanted / self.nits), -4, 4);
-    entry[@"night"] = @(night);
-    entry[@"day"] = @(day);
+    if (self.best) {
+        entry[@"bestHand"] = @(log2(wanted / best_nits(most, self.nits)));
+    } else {
+        double night = [entry[@"night"] doubleValue];
+        double day = [entry[@"day"] doubleValue];
+        solve_ends(&night, &day, hand_level(self.nits), log2(wanted / self.nits), -4, 4);
+        entry[@"night"] = @(night);
+        entry[@"day"] = @(day);
+    }
     [self finishChange:name];
     if (_wanted[name] != nil) {
         [_byHand addObject:name];
@@ -1608,7 +1707,7 @@ static double with_hand(NSDictionary *entry, double nits) {
 }
 
 - (void)setWarmth:(NSInteger)warmth forScreen:(NSString *)name {
-    [self entryFor:name][@"warmth"] = @((int)clamp(warmth, -15, 15));
+    [self entryFor:name][self.best ? @"bestWarmth" : @"warmth"] = @((int)clamp(warmth, -15, 15));
     [self finishChange:name];
 }
 
@@ -1649,17 +1748,20 @@ static double with_hand(NSDictionary *entry, double nits) {
 }
 
 - (void)setTrueTone:(BOOL)on {
-    [self entryFor:[self macScreen].localizedName][@"trueTone"] = @(on);
+    [self entryFor:[self macScreen].localizedName][self.best ? @"bestTrueTone" : @"trueTone"] = @(on);
     set_true_tone(on);
     [self saveSoon];
     [self announce];
 }
 
-// The recommended match for the room now: forgets what was learned and what was set by hand.
+// What is recommended for the room now, in the mode that is on: forgets what was learned and what was set by hand.
 - (void)setAllAutomatically {
     [self stopFade];
     _watch = (RoomWatch){0, 0};
-    [_state addEntriesFromDictionary:@{@"auto": @YES, @"night": @(NIGHT_NITS), @"day": @(DAY_NITS), @"pace": @1}];
+    _state[@"pace"] = @1;
+    if (!self.best) {
+        [_state addEntriesFromDictionary:@{@"auto": @YES, @"night": @(NIGHT_NITS), @"day": @(DAY_NITS)}];
+    }
     for (NSScreen *screen in NSScreen.screens) {
         [self setAutomatically:screen.localizedName];
     }
@@ -1673,17 +1775,18 @@ static double with_hand(NSDictionary *entry, double nits) {
         return;
     }
     NSLog(@"auto set: %@", name);
-    entry[@"night"] = @0.0;
-    entry[@"day"] = @0.0;
-    entry[@"warmth"] = entry[@"autoWarmth"];
-    entry[@"trueTone"] = @NO;
+    if (self.best) {
+        [entry removeObjectsForKeys:@[@"bestHand", @"bestWarmth", @"bestTrueTone"]];
+    } else {
+        entry[@"night"] = @0.0;
+        entry[@"day"] = @0.0;
+        entry[@"warmth"] = entry[@"autoWarmth"];
+        entry[@"trueTone"] = @NO;
+    }
     [_applied removeObjectForKey:@(screen_id(screen))];
     [_problems removeObjectForKey:name];
     [_limits removeObjectForKey:name];
-    if (entry[@"options"] != nil) {
-        [_undoing addObject:name];
-        [self ask:name for:entry[@"options"]];
-    }
+    [self undoOptions:name];
     if (is_mac(screen)) {
         [self holdMac:screen];
         [self finishChange:name];
@@ -1743,10 +1846,7 @@ static double with_hand(NSDictionary *entry, double nits) {
     CGDisplayRestoreColorSyncSettings();
     [self releaseMac];
     for (NSScreen *screen in NSScreen.screens) {
-        NSMutableDictionary *entry = [self entryFor:screen.localizedName];
-        if ([entry[@"kind"] isEqualToString:@"ddc"] && [entry[@"held"] boolValue]) {
-            [self send:screen.localizedName percent:[entry[@"before"] intValue]];
-        }
+        [self sendBefore:screen];
     }
     [self waitForMonitors:50 then:done];
 }
@@ -1759,7 +1859,9 @@ static double with_hand(NSDictionary *entry, double nits) {
     }
     for (NSScreen *screen in NSScreen.screens) {
         NSMutableDictionary *entry = [self entryFor:screen.localizedName];
-        if ([entry[@"kind"] isEqualToString:@"ddc"] && [_confirmed[screen.localizedName] isEqual:entry[@"before"]]) {
+        // The wait can outlast the choice, and then the screens are taken over again.
+        BOOL waiting = !_matching && _wanted[screen.localizedName] == nil && [entry[@"held"] boolValue];
+        if (waiting && [entry[@"kind"] isEqualToString:@"ddc"] && [_confirmed[screen.localizedName] isEqual:entry[@"before"]]) {
             entry[@"held"] = @NO;
             NSLog(@"%@ back to %@%%", screen.localizedName, entry[@"before"]);
         }
@@ -1780,6 +1882,8 @@ static double with_hand(NSDictionary *entry, double nits) {
     CHECK(fabs(nits_for_room(LIT_LUX, 50, 140) - 140) < 0.01);
     CHECK(nits_for_room(100, 50, 140) > nits_for_room(50, 50, 140));
     CHECK(nits_for_room(1000, 50, 140) > 140);
+    CHECK(fabs(best_nits(600, NIGHT_NITS) - BEST_NIGHT_NITS) < 0.01 && fabs(best_nits(600, DAY_NITS) - 600) < 0.01);
+    CHECK(best_nits(600, 100) > best_nits(155, 100) && best_nits(60, NIGHT_NITS) == 60);
 
     for (NSString *kind in @[@"mac", @"ddc", @"software"]) {
         double most = 350;

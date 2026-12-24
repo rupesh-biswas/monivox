@@ -330,7 +330,9 @@ if ('CommandEvent' in window) {
     <h2>Auto Brightness for every screen</h2>
     <p>MoniVox reads the MacBook's own light sensor and keeps external monitors as bright as the MacBook, whether you have one or three.</p>
     <ol class="marks" role="list">
-      <li><strong>Auto Set All Screens</strong> finds the best match for the light in the room and undoes changes made by hand.</li>
+      <li><strong>Auto Set</strong> is easy on the eyes: all screens look alike, matched to the light in the room.</li>
+      <li><strong>Best View</strong> lets each screen be as bright as it can be in this room, in its own colors.</li>
+      <li><strong>Default</strong> gives every screen its settings from before MoniVox, until you choose again.</li>
       <li><strong>Auto Brightness</strong> follows the room with few, slow changes. A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.</li>
       <li><strong>The map</strong> shows the screens it found. Drag one to where it stands on your desk.</li>
     </ol>
@@ -338,7 +340,7 @@ if ('CommandEvent' in window) {
   </div>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screens-dark.png">
-    <img src="screens-light.png" width="1600" height="1404" loading="lazy" alt="The Screens tab of MoniVox with the numbers 1 to 3: the button Auto Set All Screens, the switch Auto Brightness, and the map of a MacBook and two monitors.">
+    <img src="screens-light.png" width="1600" height="1524" loading="lazy" alt="The Screens tab of MoniVox with the numbers 1 to 3: the buttons Auto Set, Best View and Default, the switch Auto Brightness, and the map of a MacBook and two monitors.">
   </picture>
 </section>
 
@@ -421,7 +423,7 @@ if ('CommandEvent' in window) {
     <h3>To update it</h3>
     <p>Choose <strong>Check for Updates</strong> in the menu of MoniVox. Or switch on <strong>Update automatically</strong>: it then looks for a new version once a day, soon after the screens go off, and installs it. The install line works too.</p>
     <h3>To remove it</h3>
-    <p>Open the lid, connect your monitors and click <strong>Auto Set All Screens</strong>, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness:</p>
+    <p>Open the lid, connect your monitors and choose <strong>Default</strong>, which gives every screen its earlier settings back. Then run this:</p>
     <div class="line">
       <code id="line-remove">/bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)" - uninstall</code>
       <span class="copy"><button type="button" command="--copy" commandfor="line-remove" aria-label="Copy the line that removes MoniVox">Copy</button><span class="tip" role="status"></span></span>
