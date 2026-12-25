@@ -20,7 +20,7 @@ MoniVox opens, and from then on it starts at every login. You find it in Spotlig
 - **It uses the internet** only for these updates. It sends nothing about you or your Mac, but as with any website, GitHub sees your internet address.
 - **From version 0.1 or the `displaymatch` tool:** the same line replaces them and leaves the volume keys on. The app matches your screens anew.
 
-To remove it, open the lid, connect your monitors and click **Auto Set All Screens**, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness. Your match and the log stay in your Library folder.
+To remove it, open the lid, connect your monitors and choose **Default**, which gives every screen its earlier settings back. Then run this. Your match and the log stay in your Library folder, so a later install starts at Default until you choose another button.
 
 ```sh
 /bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)" - uninstall
@@ -30,11 +30,19 @@ To remove it, open the lid, connect your monitors and click **Auto Set All Scree
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screens-dark.png">
-  <img src="docs/screens-light.png" width="800" alt="The Screens tab. 1: one button matches all screens and undoes changes made by hand. 2: Auto Brightness follows the light in the room with this Mac's light sensor. 3: a map shows the screens it found, and dragging one rearranges them.">
+  <img src="docs/screens-light.png" width="800" alt="The Screens tab. 1: three buttons for all screens: Auto Set, Best View and Default. 2: Auto Brightness follows the light in the room with this Mac's light sensor. 3: a map shows the screens it found, and dragging one rearranges them.">
 </picture>
 
-- **One button for everything.** **Auto Set All Screens** detects every screen again, finds the best match for the light in the room and undoes changes made by hand.
-- **Auto Brightness for every screen,** whether that is one monitor or three. It reads the MacBook's own light sensor.
+- **Three buttons for all screens,** in the window and in the menu bar:
+
+  | Button | What every screen does |
+  |---|---|
+  | **Auto Set** | Easy on the eyes: all equally bright, matched to the light in the room |
+  | **Best View** | Each on its own: as bright as it can be in this room, in its own colors. In a lit room that is its maximum, in the dark a comfortable level |
+  | **Default** | The settings from before MoniVox: brightness, color, True Tone, macOS auto-brightness and Monitor Settings |
+
+  Your choice stays until you change it, also after a restart. Auto Set and Best View each remember the changes you make by hand. Choose the same button again to undo them.
+- **Auto Brightness for every screen,** matched or each at its best, whether that is one monitor or three. It reads the MacBook's own light sensor.
 - **Few, slow changes.** A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.
 - **Arrange the screens.** Drag a screen to where it stands on your desk. This is the arrangement from Display Settings, so it stays after you quit.
 - **Your settings come back.** Unplug the monitors, and the MacBook returns to its own settings, macOS auto-brightness and True Tone included. Quit, and every connected monitor returns to its earlier brightness too. Open the lid before you quit, because a closed MacBook's screen cannot be set.
@@ -47,9 +55,9 @@ To remove it, open the lid, connect your monitors and click **Auto Set All Scree
 </picture>
 
 - **What it found and what it did:** the connection, the highest resolution (4K, 5K, 8K and so on) and whether that is in use, the brightness it set and the one before.
-- **Your taste counts.** Move Brightness, and Auto Brightness learns it for this light. Warmth stays where you put it, day and night.
+- **Your taste counts.** Move Brightness, and Auto Brightness learns it for this light. In Best View only that screen changes, and so do the brightness keys: they move the MacBook alone. Warmth stays where you put it, day and night.
 - **Monitor Settings** offers what the monitor itself lists: picture mode, color, red, green, blue, contrast and sharpness. The app reads each value back, and matches the brightness again if a picture mode changed it.
-- **Auto Set** returns the screen to the best match.
+- **Auto Set** next to a screen returns that one to the best match, **Best View** to its best.
 
 ### Match once by eye
 
@@ -86,8 +94,8 @@ macOS ties the permission to the app's signature. Every release has the same one
 
 DDC/CI is how a computer talks to a monitor over the display cable. Most monitors have a switch for it in their own menu.
 
-- The weakest screen sets the limit, so the others do not outshine it. You can still raise one screen yourself.
-- True Tone is off while matching, because the other screens cannot follow it. Switch it on if you prefer it to the match.
+- With Auto Set the weakest screen sets the limit, so the others do not outshine it. You can still raise one screen yourself, or choose Best View.
+- True Tone is off with Auto Set, because the other screens cannot follow it. Switch it on if you prefer it to the match. In Best View the MacBook keeps the True Tone setting it had.
 - The app never changes a monitor's input or power. Resolution, refresh rate, the main screen, mirroring, color profile and Night Shift stay in Display Settings.
 
 ## When something does not work
@@ -106,7 +114,7 @@ DDC/CI is how a computer talks to a monitor over the display cable. Most monitor
 
 Some monitors refuse to go brighter when a computer asks. A Dell S2725QC stops at 75%. The likely reason is in its manual: the first time the brightness goes above the default level, the monitor asks whether to use more power, with "No" preselected. EU rules ask for such a question (Regulation (EU) 2019/2021, Annex II). An app cannot answer it.
 
-Raise the brightness once with the monitor's own buttons, choose "Yes", then click **Auto Set**. The manual says the question does not come back the next time. Until then the app matches the other screens to what the monitor accepts.
+Raise the brightness once with the monitor's own buttons, choose "Yes", then click **Auto Set** or **Best View** next to that monitor. The manual says the question does not come back the next time. Until then the app matches the other screens to what the monitor accepts.
 
 ## Limits
 
@@ -133,7 +141,7 @@ $APP update           # the running app installs the newest version
 
 | File in `src/` | What it does |
 |---|---|
-| `engine.m` | Screens: detecting, matching, fading, remembering |
+| `engine.m` | Screens: detecting, matching, fading, remembering, giving back |
 | `sound.m` | Speakers, microphones and volume |
 | `ddc.h`, `ddc.m` | Talking to a monitor over DDC/CI; every write is read back before it counts |
 | `volume-keys.m` | The volume keys, the on-screen level and the `monivox` command |

@@ -42,11 +42,21 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly, nullable) NSArray<DMOption *> *options;
 @end
 
+typedef NS_ENUM(NSInteger, DMMode) {
+    // All screens equally bright.
+    DMModeMatch,
+    // Every screen as bright as it can be in this room, whatever the others do.
+    DMModeBest,
+    // Every screen has the settings from before this app.
+    DMModeDefault,
+};
+
 @interface DMEngine : NSObject
 @property (class, readonly) DMEngine *shared;
 @property (class, readonly) NSNotificationName changed;
 
 @property (readonly) NSArray<DMScreen *> *screens;
+// The app sets the screens now. NO without a monitor and at Default.
 @property (readonly) BOOL matching;
 // At least one screen is off.
 @property (readonly) BOOL asleep;
@@ -59,6 +69,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) double highestNits;
 @property (readonly, nullable) NSString *limitingScreen;
 @property (nonatomic) BOOL autoOn;
+@property (nonatomic) DMMode mode;
 // How slowly Auto Brightness reacts: 1 is recommended, 2 takes twice as long.
 @property (nonatomic) double pace;
 

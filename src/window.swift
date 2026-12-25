@@ -74,10 +74,13 @@ final class Model: ObservableObject {
     }
 
     var status: String {
+        if engine.mode == .default {
+            return "\(appName) leaves your screens alone. Sound and volume keys still work."
+        }
         if !engine.matching {
             return "This Mac is using its own settings. Matching starts when you connect a monitor."
         }
-        if !engine.autoOn {
+        if engine.mode == .match && !engine.autoOn {
             return "Brightness stays where you set it."
         }
         if engine.lux < 0 {
@@ -90,10 +93,37 @@ final class Model: ObservableObject {
         if engine.waiting {
             return "The light changed. Waiting to see if it lasts."
         }
+        if engine.mode == .best {
+            return "Every screen is at its best for this room."
+        }
         if let name = engine.limitingScreen {
             return "Matched to the room. \(name) is at its brightest, so the others stop there too."
         }
         return "Matched to the room."
+    }
+
+    // Choosing the mode that is on already starts it afresh.
+    func mode(_ mode: DMMode) -> Binding<Bool> {
+        Binding { self.engine.mode == mode } set: { _ in
+            if self.engine.mode != mode {
+                self.engine.mode = mode
+            } else if mode != .default {
+                self.engine.setAllAutomatically()
+            }
+        }
+    }
+
+    // Without a monitor the Mac has its own settings anyway, but Default can always be left.
+    var canChoose: Bool {
+        engine.matching || engine.mode == .default
+    }
+
+    var modeInWords: String {
+        switch engine.mode {
+        case .best: "Each screen on its own: as bright as it can be in this room, in its own colors. Choose Best View again to undo changes made by hand."
+        case .default: "Every screen has the settings from before \(appName). Your match and your changes are kept for later."
+        default: "All screens are equally bright and follow the light in the room. Choose Auto Set again to undo changes made by hand."
+        }
     }
 
     func summary(_ screens: [DMScreen]) -> String {
@@ -134,16 +164,14 @@ struct ScreensView: View {
         Form {
             Section {
                 VStack(spacing: 8) {
-                    Button {
-                        model.engine.setAllAutomatically()
-                    } label: {
-                        Label(busy ? "Setting Screens…" : "Auto Set All Screens", systemImage: "wand.and.stars")
-                            .frame(maxWidth: .infinity)
+                    HStack {
+                        ModeButton(mode: .match, title: "Auto Set", purpose: "Easy on the eyes", spoken: "Auto Set All Screens", symbol: "wand.and.stars")
+                            .disabled(busy)
+                        ModeButton(mode: .best, title: "Best View", purpose: "Each at its best", spoken: "Best View for All Screens", symbol: "sparkles.tv")
+                            .disabled(busy)
+                        ModeButton(mode: .default, title: "Default", purpose: "As before \(appName)", spoken: "Reset All to Default", symbol: "arrow.uturn.backward")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.extraLarge)
-                    .disabled(!model.engine.matching || busy)
-                    Text("Finds the best match for this room and undoes changes made by hand.")
+                    Text(model.modeInWords)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -153,19 +181,23 @@ struct ScreensView: View {
                 Text(model.status)
             }
             Section {
-                Toggle(isOn: model.auto) {
-                    Text("Auto Brightness")
-                    Text("Keeps every screen matched to the light in the room, and learns from your changes.")
+                if model.engine.mode == .match {
+                    Toggle(isOn: model.auto) {
+                        Text("Auto Brightness")
+                        Text("Keeps every screen matched to the light in the room, and learns from your changes.")
+                    }
                 }
                 LabeledContent("Room light", value: model.room)
                 if model.engine.matching {
-                    LightSlider(title: "All screens", owner: nil, value: model.light, range: model.lightRange, percent: model.lightPercent)
+                    if model.engine.mode == .match {
+                        LightSlider(title: "All screens", owner: nil, value: model.light, range: model.lightRange, percent: model.lightPercent)
+                    }
                     Picker("Follow light changes", selection: model.pace) {
                         Text("Slowly").tag(2.0)
                         Text("Normally").tag(1.0)
                         Text("Quickly").tag(0.5)
                     }
-                    .disabled(!model.engine.autoOn)
+                    .disabled(model.engine.mode == .match && !model.engine.autoOn)
                 }
             }
             Section("Detected Screens") {
@@ -207,6 +239,31 @@ struct ScreensView: View {
 // Every screen has the same controls, so VoiceOver also needs to hear whose they are.
 func spoken(_ title: String, _ owner: String?) -> String {
     owner.map { "\(title), \($0)" } ?? title
+}
+
+struct ModeButton: View {
+    @EnvironmentObject private var model: Model
+    let mode: DMMode
+    let title: String
+    let purpose: String
+    let spoken: String
+    let symbol: String
+
+    var body: some View {
+        Toggle(isOn: model.mode(mode)) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol).font(.title2).frame(height: 26)
+                Text(title).font(.headline)
+                Text(purpose).font(.caption)
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+        }
+        .toggleStyle(.button)
+        .disabled(!model.canChoose)
+        .accessibilityLabel(spoken)
+        .accessibilityHint(purpose)
+    }
 }
 
 struct LightSlider: View {
@@ -291,10 +348,11 @@ struct ScreenSection: View {
                 if screen.busy {
                     ProgressView().controlSize(.small)
                 }
-                Button("Auto Set") { engine.setAutomatically(screen.name) }
+                let title = engine.mode == .best ? "Best View" : "Auto Set"
+                Button(title) { engine.setAutomatically(screen.name) }
                     .disabled(!matching || screen.busy)
-                    .accessibilityLabel(spoken("Auto Set", screen.name))
-                    .help("Detect this screen again and set it to match the others")
+                    .accessibilityLabel(spoken(title, screen.name))
+                    .help(engine.mode == .best ? "Detect this screen again and set it to its best" : "Detect this screen again and set it to match the others")
             } label: {
                 Label {
                     Text(screen.name)
@@ -341,13 +399,16 @@ struct ScreenSection: View {
     private var control: String {
         if screen.builtIn {
             return matching
-                ? "Backlight control works. macOS auto-brightness is off while matching."
+                ? "Backlight control works. macOS auto-brightness is off meanwhile."
                 : "Backlight control works"
         }
         if screen.busy {
             return "Checking backlight control…"
         }
-        return screen.softwareOnly ? "No backlight control, so this Mac dims its picture" : "Backlight control works"
+        if screen.softwareOnly {
+            return matching ? "No backlight control, so this Mac dims its picture" : "No backlight control"
+        }
+        return "Backlight control works"
     }
 
     private var setting: String {
@@ -431,7 +492,7 @@ struct MonitorSettings: View {
                 ProgressView().controlSize(.small)
             }
         }
-        Text("The monitor stores these itself, so they stay after you quit. Auto Set puts them back.")
+        Text("The monitor stores these itself, so they stay after you quit. Auto Set and Default put them back.")
             .foregroundStyle(.secondary)
             .onAppear { engine.readOptions(screen.name) }
     }
@@ -464,8 +525,11 @@ struct MenuContent: View {
     var body: some View {
         Text("Room Light: \(model.room)")
         Toggle("Auto Brightness", isOn: model.auto)
-        Button("Auto Set All Screens") { model.engine.setAllAutomatically() }
-            .disabled(!model.engine.matching)
+            .disabled(model.engine.mode != .match)
+        Divider()
+        Toggle("Auto Set All Screens", isOn: model.mode(.match)).disabled(!model.canChoose)
+        Toggle("Best View for All Screens", isOn: model.mode(.best)).disabled(!model.canChoose)
+        Toggle("Reset All to Default", isOn: model.mode(.default)).disabled(!model.canChoose)
         Divider()
         DevicePicker(title: "Speakers", sound: .speakers, inMenu: true)
         DevicePicker(title: "Microphone", sound: .microphones, inMenu: true)

@@ -330,7 +330,9 @@ if ('CommandEvent' in window) {
     <h2>Auto Brightness for every screen</h2>
     <p>MoniVox reads the MacBook's own light sensor and keeps external monitors as bright as the MacBook, whether you have one or three.</p>
     <ol class="marks" role="list">
-      <li><strong>Auto Set All Screens</strong> finds the best match for the light in the room and undoes changes made by hand.</li>
+      <li><strong>Auto Set</strong> is easy on the eyes: all screens are equally bright, matched to the light in the room.</li>
+      <li><strong>Best View</strong> lets each screen be as bright as it can be in this room, in its own colors.</li>
+      <li><strong>Default</strong> gives every screen its settings from before MoniVox, until you choose again.</li>
       <li><strong>Auto Brightness</strong> follows the room with few, slow changes. A passing shadow changes nothing. A lamp switched off counts after about 12 seconds, a small drift after a minute. Then all screens fade together.</li>
       <li><strong>The map</strong> shows the screens it found. Drag one to where it stands on your desk.</li>
     </ol>
@@ -338,7 +340,7 @@ if ('CommandEvent' in window) {
   </div>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screens-dark.png">
-    <img src="screens-light.png" width="1600" height="1404" loading="lazy" alt="The Screens tab of MoniVox with the numbers 1 to 3: the button Auto Set All Screens, the switch Auto Brightness, and the map of a MacBook and two monitors.">
+    <img src="screens-light.png" width="1600" height="1524" loading="lazy" alt="The Screens tab of MoniVox with the numbers 1 to 3: the buttons Auto Set, Best View and Default, the switch Auto Brightness, and the map of a MacBook and two monitors.">
   </picture>
 </section>
 
@@ -401,7 +403,7 @@ if ('CommandEvent' in window) {
       <div><h3>Why can my monitor only be dimmed?</h3><p>It does not answer DDC/CI. Turn that on in the monitor's own menu. Some docks, adapters and built-in HDMI ports block it, so try <span class="whole">USB-C</span> or DisplayPort. Two monitors of the same model look alike over the cable, so MoniVox only dims their picture and leaves their volume alone.</p></div>
       <div><h3>Why does it ask for Accessibility?</h3><p>Only for the volume keys. MoniVox has to catch them before macOS does, which macOS allows only for apps switched on there. It never listens to ordinary keystrokes. Before you take the permission away, switch the volume keys off in MoniVox: macOS can freeze keyboard and mouse when an app loses it while listening.</p></div>
       <div><h3>Does it use the internet?</h3><p>Only to update itself from GitHub: when you click, or once a day after you switch on automatic updates. It sends nothing about you or your Mac, but as with any website, GitHub sees your internet address.</p></div>
-      <div><h3>Why does my monitor stop at 75% brightness?</h3><p>Some monitors refuse to go brighter when a computer asks. The likely reason: they first ask whether to use more power, with "No" preselected. Raise the brightness once with the monitor's own buttons, choose "Yes", then click <strong>Auto Set</strong>.</p></div>
+      <div><h3>Why does my monitor stop at 75% brightness?</h3><p>Some monitors refuse to go brighter when a computer asks. The likely reason: they first ask whether to use more power, with "No" preselected. Raise the brightness once with the monitor's own buttons, choose "Yes", then click <strong>Auto Set</strong> or <strong>Best View</strong> next to that monitor.</p></div>
       <div><h3>Can I use it with f.lux, Lunar or MonitorControl?</h3><p>Not at the same time. Two apps that change brightness or colors would undo each other's work.</p></div>
       <div><h3>What does it cost?</h3><p>Nothing. MoniVox is open source under the <a href="https://github.com/rupesh-biswas/monivox/blob/main/LICENSE">MIT license</a>.</p></div>
       <div><h3>What if something else goes wrong?</h3><p>The <a href="https://github.com/rupesh-biswas/monivox#when-something-does-not-work">list of known problems</a> says what helps.</p></div>
@@ -421,7 +423,7 @@ if ('CommandEvent' in window) {
     <h3>To update it</h3>
     <p>Choose <strong>Check for Updates</strong> in the menu of MoniVox. Or switch on <strong>Update automatically</strong>: it then looks for a new version once a day, soon after the screens go off, and installs it. The install line works too.</p>
     <h3>To remove it</h3>
-    <p>Open the lid, connect your monitors and click <strong>Auto Set All Screens</strong>, which undoes changes in Monitor Settings. Then run this, and every screen returns to its earlier brightness:</p>
+    <p>Open the lid, connect your monitors and choose <strong>Default</strong>, which gives every screen its earlier settings back. Then run this:</p>
     <div class="line">
       <code id="line-remove">/bin/zsh -c "$(curl -fsSL https://raw.githubusercontent.com/rupesh-biswas/monivox/main/install.sh)" - uninstall</code>
       <span class="copy"><button type="button" command="--copy" commandfor="line-remove" aria-label="Copy the line that removes MoniVox">Copy</button><span class="tip" role="status"></span></span>
