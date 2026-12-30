@@ -1,10 +1,11 @@
-// A Logitech MX Master 3S: its thumb button, and the settings it keeps itself.
-// Speaks Logitech's HID++ 2.0 over Bluetooth. Needs Input Monitoring, only switching desktops needs Accessibility.
-// Usage: mouse --thumb [--desktops] [--ask] | mouse --read [--ask] | mouse --set NAME VALUE | mouse --selfcheck
+// A Logitech MX Master 3S: what its buttons do, and the settings it keeps itself.
+// Speaks Logitech's HID++ 2.0 over Bluetooth. Needs Input Monitoring. Only actions that press keys need Accessibility.
+// Usage: mouse --listen [--ask] BUTTON=ACTION... | mouse --read [--ask] | mouse --set NAME VALUE | mouse --selfcheck
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <IOKit/hid/IOHIDLib.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
+#include <IOKit/hidsystem/ev_keymap.h>
 #include <dlfcn.h>
 #include <unistd.h>
 
@@ -13,8 +14,9 @@
 
 enum { VENDOR = 0x046D, PRODUCT = 0xB034, REPORT_ID = 0x11, BODY = 19, REPLY = BODY - 3 };
 enum { DEVICE_ITSELF = 0xFF, THUMB = 0x00C3 };
+enum { PRESSED_AT_ONCE = 4 };
 // 0x01/0x02 = presses go to us, 0x10/0x20 = movement goes to us while held (pointer stands still)
-enum { DIVERT_ON = 0x33, DIVERT_OFF = 0x22 };
+enum { PRESSES_TO_US = 0x03, ALL_TO_US = 0x33, GIVE_BACK = 0x22 };
 // What the mouse can do, each a "feature" with its own number.
 enum { FIRMWARE = 0x0003, BATTERY = 0x1004, COMPUTERS = 0x1814, BUTTONS_FEATURE = 0x1B04, WHEEL_MODE = 0x2110, WHEEL = 0x2121, THUMB_WHEEL = 0x2150, SPEED = 0x2201 };
 enum { WHEEL_FREE = 1, WHEEL_CLICKS = 2, NEVER_FREE = 0xFF, WHEEL_TO_US = 0x01, WHEEL_REVERSED = 0x04 };
@@ -49,19 +51,24 @@ static Kind kind_of(const uint8_t *body, CFIndex length, uint8_t feature, uint8_
     return NOT_OURS;
 }
 
-// A button notice lists every diverted button held now, up to four, zero = none.
-static Kind buttons_in(const uint8_t *body, CFIndex length, uint8_t feature, bool *thumb_down) {
+// A button notice lists every shared button held now, up to four, zero = none.
+static Kind buttons_in(const uint8_t *body, CFIndex length, uint8_t feature, int held[PRESSED_AT_ONCE]) {
     if (length < 11 || feature == 0 || body[1] != feature || body[2] != 0x00) {
         return NOT_OURS;
     }
-    *thumb_down = false;
-    for (int i = 0; i < 4; i++) {
-        int button = body[3 + 2 * i] << 8 | body[4 + 2 * i];
-        if (button == THUMB) {
-            *thumb_down = true;
-        }
+    for (int i = 0; i < PRESSED_AT_ONCE; i++) {
+        held[i] = body[3 + 2 * i] << 8 | body[4 + 2 * i];
     }
     return BUTTONS;
+}
+
+static bool is_in(int button, const int held[PRESSED_AT_ONCE]) {
+    for (int i = 0; i < PRESSED_AT_ONCE; i++) {
+        if (held[i] == button) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool movement_in(const uint8_t *body, CFIndex length, uint8_t feature, int *dx, int *dy) {
@@ -73,11 +80,12 @@ static bool movement_in(const uint8_t *body, CFIndex length, uint8_t feature, in
     return true;
 }
 
-// A stroke is movement without a pause. Each stroke gives one swipe at most, so moving back does not undo it.
-// ponytail: moving back after a pause counts as a swipe; add a direction lock if that annoys.
+// A stroke is movement without a pause, and gives one gesture at most.
+// While the button stays down, further strokes count only if they go left or right like the first.
 static const double PAUSE = 0.09;
-static const int SWIPE = 120;
-typedef struct { int x, y; double last; bool stroke_done, any; } Hold;
+// About 3 mm at any pointer speed.
+static int swipe_distance = 120;
+typedef struct { int x, y; double last; bool stroke_done; Gesture first; } Hold;
 
 static Gesture moved(Hold *hold, int dx, int dy, double now) {
     if (now - hold->last > PAUSE) {
@@ -90,24 +98,26 @@ static Gesture moved(Hold *hold, int dx, int dy, double now) {
     hold->y += dy;
     int across = abs(hold->x);
     int along = abs(hold->y);
-    if (hold->stroke_done || (across < SWIPE && along < SWIPE)) {
-        return NOTHING;
-    }
-    bool sideways = across >= 2 * along;
-    bool upright = along >= 2 * across;
-    if (!sideways && !upright) {
+    if (hold->stroke_done || (across < swipe_distance && along < swipe_distance)) {
         return NOTHING;
     }
     hold->stroke_done = true;
-    hold->any = true;
-    if (sideways) {
-        return hold->x > 0 ? RIGHT : LEFT;
+    Gesture gesture;
+    if (across > along) {
+        gesture = hold->x > 0 ? RIGHT : LEFT;
+    } else {
+        gesture = hold->y > 0 ? DOWN : UP;
     }
-    return hold->y > 0 ? DOWN : UP;
+    if (hold->first == NOTHING) {
+        hold->first = gesture;
+        return gesture;
+    }
+    bool sideways = gesture == LEFT || gesture == RIGHT;
+    return sideways && gesture == hold->first ? gesture : NOTHING;
 }
 
 static Gesture released(const Hold *hold) {
-    return hold->any ? NOTHING : CLICK;
+    return hold->first == NOTHING ? CLICK : NOTHING;
 }
 
 // Feeds equal steps 8 ms apart, returns the last gesture seen and counts them.
@@ -122,6 +132,94 @@ static Gesture stroke(Hold *hold, double *now, int steps, int dx, int dy, int *c
         }
     }
     return seen;
+}
+
+// -- What a button can do
+
+typedef enum { TELL_DOCK, OPEN_APPS, TURN_WHEEL, PRESS_KEY, PRESS_MEDIA_KEY } How;
+typedef struct { const char *name; How how; const char *dock; int key; CGEventFlags with; } Action;
+
+enum { COMMAND = kCGEventFlagMaskCommand, CONTROL = kCGEventFlagMaskControl, SHIFT = kCGEventFlagMaskShift };
+enum { ARROW = kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad };
+
+// The names are stored in people's settings, so they never change. Key numbers are places on a US keyboard.
+static const Action actions[] = {
+    {"nothing", TELL_DOCK, NULL, 0, 0},
+    {"missionControl", TELL_DOCK, "com.apple.expose.awake", 0, 0},
+    {"appExpose", TELL_DOCK, "com.apple.expose.front.awake", 0, 0},
+    {"showDesktop", TELL_DOCK, "com.apple.showdesktop.awake", 0, 0},
+    {"apps", OPEN_APPS, NULL, 0, 0},
+    {"wheel", TURN_WHEEL, NULL, 0, 0},
+    {"desktopLeft", PRESS_KEY, NULL, 123, CONTROL | ARROW},
+    {"desktopRight", PRESS_KEY, NULL, 124, CONTROL | ARROW},
+    {"nextApp", PRESS_KEY, NULL, 48, COMMAND},
+    {"pageBack", PRESS_KEY, NULL, 33, COMMAND},
+    {"pageForward", PRESS_KEY, NULL, 30, COMMAND},
+    {"tabLeft", PRESS_KEY, NULL, 48, CONTROL | SHIFT},
+    {"tabRight", PRESS_KEY, NULL, 48, CONTROL},
+    {"copy", PRESS_KEY, NULL, 8, COMMAND},
+    {"paste", PRESS_KEY, NULL, 9, COMMAND},
+    {"cut", PRESS_KEY, NULL, 7, COMMAND},
+    {"undo", PRESS_KEY, NULL, 6, COMMAND},
+    {"redo", PRESS_KEY, NULL, 6, COMMAND | SHIFT},
+    {"zoomIn", PRESS_KEY, NULL, 24, COMMAND},
+    {"zoomOut", PRESS_KEY, NULL, 27, COMMAND},
+    {"playPause", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_PLAY, 0},
+    {"nextTrack", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_NEXT, 0},
+    {"previousTrack", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_PREVIOUS, 0},
+    {"volumeUp", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_SOUND_UP, 0},
+    {"volumeDown", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_SOUND_DOWN, 0},
+    {"mute", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_MUTE, 0},
+};
+
+// A button without an action keeps doing what it does without this app.
+typedef struct { const char *name; int number; Gesture gesture; const Action *action; bool down; } Button;
+static Button buttons[] = {
+    {"thumbClick", THUMB, CLICK, NULL, false},
+    {"thumbUp", THUMB, UP, NULL, false},
+    {"thumbDown", THUMB, DOWN, NULL, false},
+    {"thumbLeft", THUMB, LEFT, NULL, false},
+    {"thumbRight", THUMB, RIGHT, NULL, false},
+    {"back", 0x0053, NOTHING, NULL, false},
+    {"forward", 0x0056, NOTHING, NULL, false},
+    {"middle", 0x0052, NOTHING, NULL, false},
+    {"wheelButton", 0x00C4, NOTHING, NULL, false},
+};
+enum { BUTTON_COUNT = sizeof(buttons) / sizeof(buttons[0]) };
+
+static const Action *action_named(const char *name) {
+    for (size_t i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
+        if (strcmp(actions[i].name, name) == 0) {
+            return &actions[i];
+        }
+    }
+    return NULL;
+}
+
+static Button *button_named(const char *name) {
+    for (int i = 0; i < BUTTON_COUNT; i++) {
+        if (strcmp(buttons[i].name, name) == 0) {
+            return &buttons[i];
+        }
+    }
+    return NULL;
+}
+
+// Takes "back=copy".
+static bool choose(const char *choice) {
+    char name[32];
+    const char *equals = strchr(choice, '=');
+    if (equals == NULL || (size_t)(equals - choice) >= sizeof(name)) {
+        return false;
+    }
+    strlcpy(name, choice, (size_t)(equals - choice) + 1);
+    Button *button = button_named(name);
+    const Action *action = action_named(equals + 1);
+    if (button == NULL || action == NULL) {
+        return false;
+    }
+    button->action = action;
+    return true;
 }
 
 static int selfcheck(void) {
@@ -140,19 +238,17 @@ static int selfcheck(void) {
     uint8_t other[BODY] = {0xFF, 9, 0x31};
     CHECK(kind_of(other, BODY, 9, 3) == NOT_OURS);
 
-    bool down = false;
+    int held[PRESSED_AT_ONCE];
     uint8_t press[BODY] = {0xFF, 9, 0x00, 0x00, 0xC3};
-    CHECK(buttons_in(press, BODY, 9, &down) == BUTTONS && down);
+    CHECK(buttons_in(press, BODY, 9, held) == BUTTONS && is_in(THUMB, held) && !is_in(0xC4, held));
     uint8_t release[BODY] = {0xFF, 9, 0x00};
-    CHECK(buttons_in(release, BODY, 9, &down) == BUTTONS && !down);
-    uint8_t second[BODY] = {0xFF, 9, 0x00, 0x00, 0xC4, 0x00, 0xC3};
-    CHECK(buttons_in(second, BODY, 9, &down) == BUTTONS && down);
-    uint8_t wheel_button[BODY] = {0xFF, 9, 0x00, 0x00, 0xC4};
-    CHECK(buttons_in(wheel_button, BODY, 9, &down) == BUTTONS && !down);
+    CHECK(buttons_in(release, BODY, 9, held) == BUTTONS && !is_in(THUMB, held));
+    uint8_t second[BODY] = {0xFF, 9, 0x00, 0x00, 0x53, 0x00, 0xC3};
+    CHECK(buttons_in(second, BODY, 9, held) == BUTTONS && is_in(THUMB, held) && is_in(0x53, held));
     uint8_t movement[BODY] = {0xFF, 9, 0x10, 0x00, 0xC3};
-    CHECK(buttons_in(movement, BODY, 9, &down) == NOT_OURS);
+    CHECK(buttons_in(movement, BODY, 9, held) == NOT_OURS);
     uint8_t battery[BODY] = {0xFF, 8, 0x00, 0x00, 0xC3};
-    CHECK(buttons_in(battery, BODY, 9, &down) == NOT_OURS);
+    CHECK(buttons_in(battery, BODY, 9, held) == NOT_OURS);
 
     int dx = 0, dy = 0;
     uint8_t raw[BODY] = {0xFF, 9, 0x10, 0xFF, 0xF8, 0x00, 0x01};
@@ -173,10 +269,9 @@ static int selfcheck(void) {
     h = (Hold){0}; count = 0;
     stroke(&h, &now, 5, 6, -4, &count);
     CHECK(count == 0 && released(&h) == CLICK);
-    // diagonal: unclear, so no swipe
+    // slanted, as real hands do it: the longer way counts, and it is no click
     h = (Hold){0}; count = 0;
-    stroke(&h, &now, 40, 10, 10, &count);
-    CHECK(count == 0);
+    CHECK(stroke(&h, &now, 40, 14, 10, &count) == RIGHT && count == 1 && released(&h) == NOTHING);
     // straight back without a pause: still one swipe
     h = (Hold){0}; count = 0;
     stroke(&h, &now, 20, 10, 0, &count);
@@ -188,6 +283,16 @@ static int selfcheck(void) {
     now += 0.2;
     stroke(&h, &now, 20, 10, 0, &count);
     CHECK(count == 2);
+    // the hand goes back after a pause
+    now += 0.2;
+    stroke(&h, &now, 20, -10, 0, &count);
+    CHECK(count == 2);
+    // up twice in one hold would open and shut Mission Control
+    h = (Hold){0}; count = 0;
+    stroke(&h, &now, 20, 0, -10, &count);
+    now += 0.2;
+    stroke(&h, &now, 20, 0, -10, &count);
+    CHECK(count == 1);
     // hand creeping while holding
     h = (Hold){0}; count = 0;
     for (int i = 0; i < 60; i++) {
@@ -195,6 +300,12 @@ static int selfcheck(void) {
         count += moved(&h, 5, 0, now) != NOTHING;
     }
     CHECK(count == 0);
+    for (size_t i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
+        CHECK(action_named(actions[i].name) == &actions[i]);
+    }
+    CHECK(action_named("nonsense") == NULL && button_named("nonsense") == NULL);
+    CHECK(choose("back=copy") && button_named("back")->action == action_named("copy"));
+    CHECK(!choose("back=nonsense") && !choose("nonsense=copy") && !choose("back"));
     printf("%s\n", failures ? "mouse: FAILED" : "mouse: all passed");
     return failures ? 1 : 0;
 }
@@ -205,14 +316,13 @@ static IOHIDManagerRef manager;
 static IOHIDDeviceRef mouse;
 static IOHIDElementRef output;
 static uint8_t input[64];
-static uint8_t thumb_feature;
-static bool thumb_was_down;
-static bool desktops_wanted;
+static uint8_t button_feature;
 static Hold hold;
 static CFStringRef const WAITING = CFSTR("waiting for the mouse");
 static struct { bool open, done, refused; uint8_t feature, function, reply[REPLY]; } question;
 
-static void act(Gesture gesture);
+static void act(const Action *action);
+static void act_on_thumb(Gesture gesture);
 
 static bool send_once(uint8_t feature, uint8_t function, const uint8_t *params, int count) {
     uint8_t body[BODY];
@@ -270,18 +380,31 @@ static void on_body(const uint8_t *body, CFIndex length) {
             return;
         }
     }
-    bool down = false;
+    int held[PRESSED_AT_ONCE];
     int dx = 0;
     int dy = 0;
-    if (movement_in(body, length, thumb_feature, &dx, &dy) && thumb_was_down) {
-        act(moved(&hold, dx, dy, NSProcessInfo.processInfo.systemUptime));
-    } else if (buttons_in(body, length, thumb_feature, &down) == BUTTONS) {
-        if (down && !thumb_was_down) {
+    if (movement_in(body, length, button_feature, &dx, &dy)) {
+        act_on_thumb(moved(&hold, dx, dy, NSProcessInfo.processInfo.systemUptime));
+    } else if (buttons_in(body, length, button_feature, held) == BUTTONS) {
+        static bool thumb_was_down;
+        bool thumb_down = is_in(THUMB, held);
+        if (thumb_down && !thumb_was_down) {
             hold = (Hold){0};
-        } else if (!down && thumb_was_down) {
-            act(released(&hold));
+        } else if (!thumb_down && thumb_was_down) {
+            act_on_thumb(released(&hold));
         }
-        thumb_was_down = down;
+        thumb_was_down = thumb_down;
+        for (int i = 0; i < BUTTON_COUNT; i++) {
+            Button *button = &buttons[i];
+            if (button->number == THUMB) {
+                continue;
+            }
+            bool down = is_in(button->number, held);
+            if (down && !button->down) {
+                act(button->action);
+            }
+            button->down = down;
+        }
     }
 }
 
@@ -343,7 +466,6 @@ static void on_removal(void *context, IOReturn result, void *sender, IOHIDDevice
     CFRelease(mouse);
     output = NULL;
     mouse = NULL;
-    thumb_was_down = false;
 }
 
 // Calls ready each time the mouse appears, also after it slept.
@@ -499,74 +621,145 @@ static int run_settings(NSString *name, NSString *value) {
     return ok ? 0 : 1;
 }
 
-// -- What the gestures do
+// -- Doing it
 
-static void open_mission_control(void) {
-    NSURL *app = [NSURL fileURLWithPath:@"/System/Applications/Mission Control.app"];
-    NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:app configuration:how completionHandler:^(NSRunningApplication *running, NSError *error) {
-        (void)running;
-        if (error != nil) {
-            NSLog(@"FAILED: Mission Control: %@", error.localizedDescription);
-        }
-    }];
-}
-
-// A private call to the Dock, because no app stands for App Expose.
-static void open_app_expose(void) {
+// A private call. Opening Mission Control.app instead reports success and sometimes shows nothing.
+static void tell_dock(const char *what) {
     int (*notify)(CFStringRef, int) = dlsym(RTLD_DEFAULT, "CoreDockSendNotification");
-    if (notify == NULL || notify(CFSTR("com.apple.expose.front.awake"), 0) != 0) {
-        NSLog(@"FAILED: App Expose");
+    if (notify == NULL || notify((__bridge CFStringRef)@(what), 0) != 0) {
+        NSLog(@"FAILED: the Dock did not take %s", what);
     }
 }
 
-static void send_key(CGKeyCode key, bool down, CGEventFlags flags) {
-    CGEventRef event = CGEventCreateKeyboardEvent(NULL, key, down);
+static void send_key(int key, bool down, CGEventFlags flags) {
+    CGEventRef event = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)key, down);
     CGEventSetFlags(event, flags);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
 }
 
-// Control-arrow, the shortcut of macOS. Control is let go as a real key, or it would stay down.
-static void switch_desktop(bool right) {
-    if (!desktops_wanted) {
+// Command, Control and Shift go down and up as real keys, or macOS would think they stay down.
+static void press_key(int key, CGEventFlags with) {
+    static const struct { int key; CGEventFlags flag; } helpers[] = {{55, COMMAND}, {59, CONTROL}, {56, SHIFT}};
+    CGEventFlags flags = 0;
+    for (int i = 0; i < 3; i++) {
+        if (with & helpers[i].flag) {
+            flags |= helpers[i].flag;
+            send_key(helpers[i].key, true, flags);
+        }
+    }
+    send_key(key, true, with);
+    send_key(key, false, with);
+    for (int i = 2; i >= 0; i--) {
+        if (with & helpers[i].flag) {
+            flags &= ~helpers[i].flag;
+            send_key(helpers[i].key, false, flags);
+        }
+    }
+}
+
+static void press_media_key(int key) {
+    for (int state = 0x0A; state <= 0x0B; state++) {
+        NSEvent *event = [NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint modifierFlags:(NSEventModifierFlags)(state << 8)
+            timestamp:0 windowNumber:0 context:nil subtype:8 data1:(key << 16) | (state << 8) data2:-1];
+        CGEventPost(kCGHIDEventTap, event.CGEvent);
+    }
+}
+
+// Later, because a question to the mouse cannot start while one of its reports is handled.
+static void turn_wheel(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        uint8_t r[REPLY];
+        uint8_t f = index_of(WHEEL_MODE);
+        if (f != 0 && ask(f, 0, NULL, 0, r)) {
+            set_wheel(r[0] == WHEEL_FREE ? @"automatic" : @"free");
+        }
+    });
+}
+
+static bool needs_keys(const Action *action) {
+    return action != NULL && (action->how == PRESS_KEY || action->how == PRESS_MEDIA_KEY);
+}
+
+static void act(const Action *action) {
+    if (action == NULL) {
         return;
     }
-    enum { CONTROL = 59, ARROW_LEFT = 123, ARROW_RIGHT = 124 };
-    CGEventFlags arrow = kCGEventFlagMaskControl | kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad;
-    CGKeyCode key = right ? ARROW_RIGHT : ARROW_LEFT;
-    send_key(CONTROL, true, kCGEventFlagMaskControl);
-    send_key(key, true, arrow);
-    send_key(key, false, arrow);
-    send_key(CONTROL, false, 0);
-}
-
-static void act(Gesture gesture) {
-    switch (gesture) {
-        case CLICK:
-        case UP: open_mission_control(); break;
-        case DOWN: open_app_expose(); break;
-        case LEFT: switch_desktop(false); break;
-        case RIGHT: switch_desktop(true); break;
-        case NOTHING: break;
+    // For looking into a report.
+    if (getenv("MONIVOX_TALK") != NULL) {
+        NSLog(@"%s, x %d, y %d", action->name, hold.x, hold.y);
+    }
+    if (needs_keys(action) && !CGPreflightPostEventAccess()) {
+        NSLog(@"%s waits for the Accessibility permission", action->name);
+        return;
+    }
+    switch (action->how) {
+        case TELL_DOCK:
+            if (action->dock != NULL) {
+                tell_dock(action->dock);
+            }
+            break;
+        case OPEN_APPS: [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/System/Applications/Apps.app"]]; break;
+        case TURN_WHEEL: turn_wheel(); break;
+        case PRESS_KEY: press_key(action->key, action->with); break;
+        case PRESS_MEDIA_KEY: press_media_key(action->key); break;
     }
 }
 
-// -- The thumb button
+static void act_on_thumb(Gesture gesture) {
+    for (int i = 0; i < BUTTON_COUNT; i++) {
+        if (gesture != NOTHING && buttons[i].gesture == gesture) {
+            act(buttons[i].action);
+        }
+    }
+}
 
-static void take_thumb_button(void) {
+// -- The buttons
+
+static void share(int button, uint8_t how) {
+    uint8_t params[] = {(uint8_t)(button >> 8), (uint8_t)button, how};
+    if (!ask(button_feature, 3, params, 3, NULL)) {
+        NSLog(@"FAILED: the mouse did not share button 0x%02x", button);
+    }
+}
+
+static void take_buttons(void) {
     if (mouse == NULL) {
         return;
     }
-    thumb_feature = index_of(BUTTONS_FEATURE);
-    bool ok = thumb_feature != 0 && ask(thumb_feature, 3, (uint8_t[]){THUMB >> 8, THUMB & 0xFF, DIVERT_ON}, 3, NULL);
-    NSLog(@"%@", ok ? @"thumb button: ready" : @"FAILED: the mouse did not share its thumb button");
+    uint8_t reply[REPLY];
+    uint8_t sensor = 0;
+    uint8_t speed_feature = index_of(SPEED);
+    if (speed_feature != 0 && ask(speed_feature, 2, &sensor, 1, reply)) {
+        swipe_distance = word(reply + 1) * 12 / 100;
+    }
+    button_feature = index_of(BUTTONS_FEATURE);
+    if (button_feature == 0) {
+        NSLog(@"FAILED: the mouse did not say how to share its buttons");
+        return;
+    }
+    bool thumb = false;
+    for (int i = 0; i < BUTTON_COUNT; i++) {
+        if (buttons[i].action == NULL) {
+            continue;
+        }
+        if (buttons[i].number != THUMB) {
+            share(buttons[i].number, PRESSES_TO_US);
+        } else if (!thumb) {
+            share(THUMB, ALL_TO_US);
+            thumb = true;
+        }
+    }
+    NSLog(@"mouse buttons: ready");
 }
 
-// Without this the button would stay dead until the mouse is switched off and on.
+// Without this the buttons would stay dead until the mouse is switched off and on.
 static void give_back_and_leave(void) {
-    if (mouse != NULL && thumb_feature != 0) {
-        send_once(thumb_feature, 3, (uint8_t[]){THUMB >> 8, THUMB & 0xFF, DIVERT_OFF}, 3);
+    for (int i = 0; i < BUTTON_COUNT && mouse != NULL && button_feature != 0; i++) {
+        if (buttons[i].action != NULL) {
+            uint8_t params[] = {(uint8_t)(buttons[i].number >> 8), (uint8_t)buttons[i].number, GIVE_BACK};
+            send_once(button_feature, 3, params, 3);
+        }
     }
     exit(0);
 }
@@ -580,7 +773,19 @@ static void leave_on(dispatch_source_type_t type, uintptr_t handle, unsigned lon
     [kept addObject:source];
 }
 
-static int run_thumb_button(bool desktops, bool may_ask) {
+static int listen_to_buttons(NSArray<NSString *> *choices, bool may_ask) {
+    bool keys = false;
+    for (NSString *choice in choices) {
+        if (!choose(choice.UTF8String)) {
+            NSLog(@"FAILED: unknown choice %@", choice);
+        }
+    }
+    for (int i = 0; i < BUTTON_COUNT; i++) {
+        keys = keys || needs_keys(buttons[i].action);
+    }
+    if (keys && may_ask && !CGPreflightPostEventAccess()) {
+        CGRequestPostEventAccess();
+    }
     signal(SIGTERM, SIG_IGN);
     leave_on(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0);
     // Without the app nobody could switch this off.
@@ -590,14 +795,7 @@ static int run_thumb_button(bool desktops, bool may_ask) {
     }
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    desktops_wanted = desktops;
-    if (desktops && !CGPreflightPostEventAccess()) {
-        NSLog(@"switching desktops waits for the Accessibility permission");
-        if (may_ask) {
-            CGRequestPostEventAccess();
-        }
-    }
-    if (!open_manager(take_thumb_button)) {
+    if (!open_manager(take_buttons)) {
         return 1;
     }
     [NSApp run];
@@ -619,8 +817,9 @@ int main(int argc, char **argv) {
             }
             return NO_PERMISSION;
         }
-        if ([words.firstObject isEqual:@"--thumb"]) {
-            return run_thumb_button([words containsObject:@"--desktops"], [words containsObject:@"--ask"]);
+        if ([words.firstObject isEqual:@"--listen"]) {
+            NSPredicate *choice = [NSPredicate predicateWithFormat:@"SELF CONTAINS '='"];
+            return listen_to_buttons([words filteredArrayUsingPredicate:choice], [words containsObject:@"--ask"]);
         }
         if ([words.firstObject isEqual:@"--read"]) {
             return run_settings(nil, nil);
@@ -628,7 +827,7 @@ int main(int argc, char **argv) {
         if ([words.firstObject isEqual:@"--set"] && words.count == 3) {
             return run_settings(words[1], words[2]);
         }
-        fprintf(stderr, "usage: mouse --thumb [--desktops] [--ask] | --read [--ask] | --set NAME VALUE | --selfcheck\n");
+        fprintf(stderr, "usage: mouse --listen [--ask] BUTTON=ACTION... | --read [--ask] | --set NAME VALUE | --selfcheck\n");
         return 2;
     }
 }

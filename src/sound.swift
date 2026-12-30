@@ -1,8 +1,7 @@
-// The Sound tab, and the helpers behind the volume keys and the thumb button.
+// The Sound tab, and the helpers behind the volume keys and the mouse buttons.
 import SwiftUI
 
 let soundSettings = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")!
-let thumbDesktopsKey = "thumbDesktops"
 let accessibilitySettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
 struct SoundView: View {
@@ -145,7 +144,7 @@ struct DevicePicker: View {
 @MainActor
 final class Helper: ObservableObject {
     static let volumeKeys = Helper(program: "volume-keys", setting: "volumeKeys", arguments: { ["--keys"] })
-    static let thumbButton = Helper(program: "mouse", setting: "thumbButton", arguments: { ["--thumb"] + (UserDefaults.standard.bool(forKey: thumbDesktopsKey) ? ["--desktops"] : []) })
+    static let mouseButtons = Helper(program: "mouse", setting: "mouseButtons", arguments: { ["--listen"] + ButtonChoices.shared.words })
     private static let noPermission: Int32 = 75
     @Published private(set) var needsPermission = false
     private var helper: Process?

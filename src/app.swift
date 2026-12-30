@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         engine.start()
         Helper.volumeKeys.start(asking: true)
-        Helper.thumbButton.start(asking: true)
+        Helper.mouseButtons.start(asking: true)
         Updates.shared.start()
 
         // An open alert would refuse to let the app end.
@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Helper.volumeKeys.stop()
-        Helper.thumbButton.stop()
+        Helper.mouseButtons.stop()
         // The next version takes the screens over as they are, so they do not change twice.
         if Updates.shared.handOver() {
             return .terminateNow

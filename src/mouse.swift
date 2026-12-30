@@ -1,4 +1,4 @@
-// The Mouse tab: a Logitech MX Master 3S, its settings and its thumb button. mouse.m talks to the mouse.
+// The Mouse tab: a Logitech MX Master 3S, its settings and its buttons. mouse.m talks to the mouse.
 import SwiftUI
 
 let inputMonitoringSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
@@ -36,6 +36,7 @@ final class Mouse: ObservableObject {
     @Published private(set) var refused = false
     // The slider while it moves. nil shows what the mouse says.
     @Published var draggedSpeed: Double?
+    private var measuredSpeed: Int?
     // One question at a time, in order, so two changes cannot cross.
     private let queue = DispatchQueue(label: "mouse")
 
@@ -80,6 +81,13 @@ final class Mouse: ObservableObject {
         case Self.noMouse: answer = .notFound
         default: answer = state.map { .found($0) } ?? .failed
         }
+        // The helper measures a swipe by the pointer speed it found when it started.
+        if let speed = state?.speed {
+            if let measured = measuredSpeed, measured != speed, Helper.mouseButtons.on {
+                Helper.mouseButtons.restart()
+            }
+            measuredSpeed = speed
+        }
     }
 }
 
@@ -113,7 +121,7 @@ struct MouseView: View {
             if mouse.refused {
                 Section { Text("The mouse did not take the change.").foregroundStyle(.secondary) }
             }
-            ThumbSections()
+            ButtonSections()
         }
         .formStyle(.grouped)
         // macOS says that the window is seen only a moment after it opens.
@@ -211,55 +219,118 @@ struct SpeedRow: View {
     }
 }
 
-struct ThumbSections: View {
-    @ObservedObject private var thumb = Helper.thumbButton
-    @AppStorage(thumbDesktopsKey) private var desktops = false
+// What a button can do. The names are those of mouse.m.
+struct ButtonActions {
+    static let free = [("missionControl", "Mission Control"), ("appExpose", "App Exposé"), ("showDesktop", "Show Desktop"),
+                       ("apps", "Apps"), ("wheel", "Wheel: Clicks or Spins Freely"), ("nothing", "Nothing")]
+    static let keys: [(title: String, actions: [(String, String)])] = [
+        ("Windows", [("desktopLeft", "Desktop on the Left"), ("desktopRight", "Desktop on the Right"), ("nextApp", "Last Used App"),
+                     ("tabLeft", "Tab on the Left"), ("tabRight", "Tab on the Right"), ("pageBack", "Back"), ("pageForward", "Forward")]),
+        ("Editing", [("copy", "Copy"), ("paste", "Paste"), ("cut", "Cut"), ("undo", "Undo"), ("redo", "Redo"), ("zoomIn", "Zoom In"), ("zoomOut", "Zoom Out")]),
+        ("Sound", [("playPause", "Play or Pause"), ("nextTrack", "Next Track"), ("previousTrack", "Previous Track"),
+                   ("volumeUp", "Volume Up"), ("volumeDown", "Volume Down"), ("mute", "Mute")]),
+    ]
 
-    var body: some View {
-        Section {
-            Toggle(isOn: $thumb.on) {
-                Text("Thumb Button")
-                Text("Click it, or hold it and move the mouse. Works without Logi Options+.")
-            }
-            if thumb.needsPermission {
-                LabeledContent {
-                    Button("Open Input Monitoring…") { NSWorkspace.shared.open(inputMonitoringSettings) }
-                } label: {
-                    Label("Allow \(appName) in Input Monitoring settings, so it can read this button.", systemImage: "exclamationmark.triangle.fill")
-                        .symbolRenderingMode(.multicolor)
-                }
-            }
-            GestureRow(symbol: "computermouse", gesture: "Click", action: "Mission Control")
-            GestureRow(symbol: "arrow.up", gesture: "Hold and move up", action: "Mission Control")
-            GestureRow(symbol: "arrow.down", gesture: "Hold and move down", action: "App Exposé")
-            GestureRow(symbol: "arrow.left.and.right", gesture: "Hold and move left or right", action: desktops ? "Next desktop" : "Off")
-        } footer: {
-            Text("Quit Logi Options+ first, because it uses the same button.")
-        }
-        Section {
-            Toggle(isOn: $desktops) {
-                Text("Switch Desktops with the Thumb Button")
-                Text("Only this needs \(appName) in Accessibility settings, because it presses Control and an arrow key for you.")
-            }
-            .disabled(!thumb.on)
-            .onChange(of: desktops) { thumb.restart() }
-            if desktops {
-                Button("Open Accessibility Settings…") { NSWorkspace.shared.open(accessibilitySettings) }
-            }
+    static func needsKeys(_ action: String) -> Bool {
+        keys.contains { $0.actions.contains { $0.0 == action } }
+    }
+}
+
+// The choices stay in this app's settings on this Mac. A button without one does what macOS does with it.
+@MainActor
+final class ButtonChoices: ObservableObject {
+    static let shared = ButtonChoices()
+    private static let key = "mouseActions"
+    private static let first = ["thumbClick": "missionControl", "thumbUp": "missionControl", "thumbDown": "appExpose"]
+
+    @Published private(set) var choices = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? first
+
+    // What the helper is started with.
+    var words: [String] {
+        choices.map { "\($0)=\($1)" }.sorted()
+    }
+
+    var needKeys: Bool {
+        choices.values.contains(where: ButtonActions.needsKeys)
+    }
+
+    func choice(_ button: String) -> Binding<String> {
+        Binding { self.choices[button] ?? "" } set: { action in
+            self.choices[button] = action.isEmpty ? nil : action
+            UserDefaults.standard.set(self.choices, forKey: Self.key)
+            Helper.mouseButtons.restart()
         }
     }
 }
 
-struct GestureRow: View {
-    let symbol: String
-    let gesture: String
-    let action: String
+struct ButtonSections: View {
+    @ObservedObject private var helper = Helper.mouseButtons
+    @ObservedObject private var buttons = ButtonChoices.shared
 
     var body: some View {
-        LabeledContent {
-            Text(action)
+        Section {
+            Toggle(isOn: $helper.on) {
+                Text("Mouse Buttons")
+                Text("Gives the buttons of an MX Master 3S these actions. Your choices stay on this Mac.")
+            }
+            if helper.needsPermission {
+                LabeledContent {
+                    Button("Open Input Monitoring…") { NSWorkspace.shared.open(inputMonitoringSettings) }
+                } label: {
+                    Label("Allow \(appName) in Input Monitoring settings, so it can read the buttons.", systemImage: "exclamationmark.triangle.fill")
+                        .symbolRenderingMode(.multicolor)
+                }
+            }
+            if helper.on && buttons.needKeys {
+                LabeledContent {
+                    Button("Open Accessibility Settings…") { NSWorkspace.shared.open(accessibilitySettings) }
+                } label: {
+                    Text("Actions that press keys")
+                    Text("You chose one, and only these need \(appName) in Accessibility settings.")
+                }
+            }
+        } footer: {
+            Text("Quit Logi Options+ first, because it uses the same buttons.")
+        }
+        Section("Thumb Button") {
+            ButtonRow(title: "Click", symbol: "computermouse", button: "thumbClick", usual: "Nothing")
+            ButtonRow(title: "Hold and move up", symbol: "arrow.up", button: "thumbUp", usual: "Nothing")
+            ButtonRow(title: "Hold and move down", symbol: "arrow.down", button: "thumbDown", usual: "Nothing")
+            ButtonRow(title: "Hold and move left", symbol: "arrow.left", button: "thumbLeft", usual: "Nothing")
+            ButtonRow(title: "Hold and move right", symbol: "arrow.right", button: "thumbRight", usual: "Nothing")
+        }
+        .disabled(!helper.on)
+        Section("Other Buttons") {
+            ButtonRow(title: "Back button", symbol: "chevron.backward", button: "back", usual: "As Usual")
+            ButtonRow(title: "Forward button", symbol: "chevron.forward", button: "forward", usual: "As Usual")
+            ButtonRow(title: "Wheel click", symbol: "circle.circle", button: "middle", usual: "As Usual")
+            ButtonRow(title: "Button behind the wheel", symbol: "button.programmable", button: "wheelButton", usual: "As Usual")
+        }
+        .disabled(!helper.on)
+    }
+}
+
+struct ButtonRow: View {
+    @ObservedObject private var buttons = ButtonChoices.shared
+    let title: String
+    let symbol: String
+    let button: String
+    // What it does without a choice.
+    let usual: String
+
+    var body: some View {
+        Picker(selection: buttons.choice(button)) {
+            Text(usual).tag("")
+            Divider()
+            // Without a choice a thumb gesture does nothing anyway.
+            ForEach(ButtonActions.free.filter { $0.0 != "nothing" || usual != "Nothing" }, id: \.0) { Text($0.1).tag($0.0) }
+            ForEach(ButtonActions.keys, id: \.title) { group in
+                Section("\(group.title) (presses keys)") {
+                    ForEach(group.actions, id: \.0) { Text($0.1).tag($0.0) }
+                }
+            }
         } label: {
-            Label(gesture, systemImage: symbol)
+            Label(title, systemImage: symbol)
         }
     }
 }
