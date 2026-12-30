@@ -1,11 +1,12 @@
-// The Sound tab, and the helper that makes the volume keys work for monitors.
+// The Sound tab, and the helpers behind the volume keys and the thumb button.
 import SwiftUI
 
 let soundSettings = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")!
+let thumbDesktopsKey = "thumbDesktops"
 let accessibilitySettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
 struct SoundView: View {
-    @ObservedObject private var keys = VolumeKeys.shared
+    @ObservedObject private var keys = Helper.volumeKeys
 
     var body: some View {
         Form {
@@ -140,20 +141,35 @@ struct DevicePicker: View {
     }
 }
 
-// The helper is a process of its own, because macOS answers the permission question once per process.
+// A helper is a process of its own, because macOS answers the permission question once per process.
 @MainActor
-final class VolumeKeys: ObservableObject {
-    static let shared = VolumeKeys()
+final class Helper: ObservableObject {
+    static let volumeKeys = Helper(program: "volume-keys", setting: "volumeKeys", arguments: { ["--keys"] })
+    static let thumbButton = Helper(program: "mouse", setting: "thumbButton", arguments: { ["--thumb"] + (UserDefaults.standard.bool(forKey: thumbDesktopsKey) ? ["--desktops"] : []) })
     private static let noPermission: Int32 = 75
     @Published private(set) var needsPermission = false
     private var helper: Process?
+    private let program: String
+    private let setting: String
+    private let arguments: () -> [String]
 
-    @Published var on = UserDefaults.standard.bool(forKey: "volumeKeys") {
+    @Published var on: Bool {
         didSet {
-            UserDefaults.standard.set(on, forKey: "volumeKeys")
-            stop()
-            start(asking: true)
+            UserDefaults.standard.set(on, forKey: setting)
+            restart()
         }
+    }
+
+    private init(program: String, setting: String, arguments: @escaping () -> [String]) {
+        self.program = program
+        self.setting = setting
+        self.arguments = arguments
+        on = UserDefaults.standard.bool(forKey: setting)
+    }
+
+    func restart() {
+        stop()
+        start(asking: true)
     }
 
     func start(asking: Bool = false) {
@@ -161,15 +177,15 @@ final class VolumeKeys: ObservableObject {
             return
         }
         let process = Process()
-        process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "volume-keys")
-        process.arguments = asking ? ["--keys", "--ask"] : ["--keys"]
+        process.executableURL = Bundle.main.url(forAuxiliaryExecutable: program)
+        process.arguments = arguments() + (asking ? ["--ask"] : [])
         process.terminationHandler = { ended in
-            DispatchQueue.main.async { MainActor.assumeIsolated { VolumeKeys.shared.ended(ended) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.ended(ended) } }
         }
         do {
             try process.run()
         } catch {
-            NSLog("FAILED: cannot start the volume keys: %@", error.localizedDescription)
+            NSLog("FAILED: cannot start %@: %@", program, error.localizedDescription)
             return
         }
         helper = process

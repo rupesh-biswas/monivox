@@ -28,6 +28,7 @@ sleep 5
 launchctl print "gui/$(id -u)/$id" | grep "state = running" || fail "the app does not run"
 [[ "$(lsappinfo info -only ApplicationType "$(lsappinfo find "executablepath=$app/Contents/MacOS/$name")")" == *Foreground* ]] || fail "its window did not open"
 "$app/Contents/MacOS/$name" selfcheck
+"$app/Contents/MacOS/mouse" --selfcheck
 "$HOME/.local/bin/$slug" --help
 
 update="$(/bin/zsh -c "$installer")"

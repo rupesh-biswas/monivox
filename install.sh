@@ -90,10 +90,11 @@ build() {
     local warnings=(-arch arm64 -fobjc-arc -Wall -Wextra -Werror -O2 "-mmacosx-version-min=$MIN_MACOS")
     clang $warnings src/ddc.m -framework Foundation -framework IOKit -o "$tools/ddc"
     clang $warnings src/volume-keys.m -framework AppKit -framework ApplicationServices -framework CoreAudio -framework IOKit -o "$tools/volume-keys"
+    clang $warnings src/mouse.m -framework AppKit -framework ApplicationServices -framework IOKit -o "$tools/mouse"
     clang $warnings -c src/engine.m -o build/engine.o
     clang $warnings -c src/sound.m -o build/sound.o
     swiftc -O -swift-version 5 -parse-as-library -target "arm64-apple-macos$MIN_MACOS" -import-objc-header src/sound.h \
-        src/app.swift src/window.swift src/sound.swift src/updates.swift build/engine.o build/sound.o \
+        src/app.swift src/window.swift src/sound.swift src/mouse.swift src/updates.swift build/engine.o build/sound.o \
         -framework AppKit -framework CoreAudio -framework IOKit -o "$tools/$NAME"
 
     clang $warnings src/mkicon.m -framework AppKit -o build/mkicon
@@ -101,7 +102,7 @@ build() {
     iconutil -c icns build/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 
     local identity="${SIGN_IDENTITY:--}"
-    codesign --force --sign "$identity" "$tools/ddc" "$tools/volume-keys"
+    codesign --force --sign "$identity" "$tools/ddc" "$tools/volume-keys" "$tools/mouse"
     codesign --force --sign "$identity" --identifier "$ID" "$app"
     codesign --verify --strict "$app"
     echo "built $app"
@@ -124,6 +125,7 @@ stop_app() {
 # Before an app is deleted: macOS finds the permission only while an app with this ID exists.
 reset_permission() {
     tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
+    tccutil reset ListenEvent "$ID" >/dev/null 2>&1 || true
 }
 
 # This command line tool came before the app. Its own "normal" gives auto-brightness and True Tone back.
@@ -182,7 +184,7 @@ install_app() {
     remove_displaymatch
     if [[ -n "$new_signature" ]]; then
         reset_permission
-        echo "New signature: if you use the volume keys, switch on $NAME in Accessibility settings again."
+        echo "New signature: if you use the volume keys or the thumb button, switch on $NAME in Privacy & Security settings again."
     fi
     # Moved aside, not deleted, so a failure leaves a whole app. Moved in, not copied, so Spotlight shows one.
     local old="$1.old"
