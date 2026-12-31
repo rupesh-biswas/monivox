@@ -244,6 +244,7 @@ static const Action actions[] = {
     {"redo", PRESS_KEY, NULL, 6, COMMAND | SHIFT},
     {"zoomIn", PRESS_KEY, NULL, 24, COMMAND},
     {"zoomOut", PRESS_KEY, NULL, 27, COMMAND},
+    {"screenshot", PRESS_KEY, NULL, 21, COMMAND | CONTROL | SHIFT},
     {"playPause", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_PLAY, 0},
     {"nextTrack", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_NEXT, 0},
     {"previousTrack", PRESS_MEDIA_KEY, NULL, NX_KEYTYPE_PREVIOUS, 0},

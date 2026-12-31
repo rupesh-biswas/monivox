@@ -151,7 +151,7 @@ struct MouseSections: View {
     var body: some View {
         Section("Detected Mouse") {
             LabeledContent("Name", value: state.name ?? "-")
-            LabeledContent("Battery", value: battery)
+            LabeledContent("Battery") { battery }
             LabeledContent("Paired computer in use", value: computer)
             LabeledContent("Firmware", value: state.firmware ?? "-")
         }
@@ -179,11 +179,17 @@ struct MouseSections: View {
         }
     }
 
-    private var battery: String {
-        guard let percent = state.battery else {
-            return "-"
+    @ViewBuilder private var battery: some View {
+        if let percent = state.battery {
+            HStack {
+                if state.charging == true {
+                    Text("Charging")
+                }
+                BatteryLevel(percent: percent)
+            }
+        } else {
+            Text("-")
         }
-        return state.charging == true ? "\(percent)%, charging" : "\(percent)%"
     }
 
     private var computer: String {
@@ -241,7 +247,8 @@ struct ButtonActions {
     static let keys: [(title: String, actions: [(String, String)])] = [
         ("Windows", [("desktopLeft", "Desktop on the Left"), ("desktopRight", "Desktop on the Right"), ("nextApp", "Last Used App"),
                      ("tabLeft", "Tab on the Left"), ("tabRight", "Tab on the Right"), ("pageBack", "Back"), ("pageForward", "Forward")]),
-        ("Editing", [("copy", "Copy"), ("paste", "Paste"), ("cut", "Cut"), ("undo", "Undo"), ("redo", "Redo"), ("zoomIn", "Zoom In"), ("zoomOut", "Zoom Out")]),
+        ("Editing", [("copy", "Copy"), ("paste", "Paste"), ("cut", "Cut"), ("undo", "Undo"), ("redo", "Redo"), ("zoomIn", "Zoom In"), ("zoomOut", "Zoom Out"),
+                     ("screenshot", "Screenshot to Clipboard")]),
         ("Sound", [("playPause", "Play or Pause"), ("nextTrack", "Next Track"), ("previousTrack", "Previous Track"),
                    ("volumeUp", "Volume Up"), ("volumeDown", "Volume Down"), ("mute", "Mute")]),
     ]
