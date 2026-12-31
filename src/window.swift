@@ -40,6 +40,18 @@ final class Model: ObservableObject {
                 }
             }
         }
+        if !forWindow {
+            // Batteries report no change here, and an old level must not stay in the menu.
+            let timer = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if !menuOpen {
+                        self?.objectWillChange.send()
+                    }
+                }
+            }
+            timer.tolerance = 60
+            RunLoop.main.add(timer, forMode: .common)
+        }
     }
 
     var auto: Binding<Bool> {
@@ -563,7 +575,17 @@ struct MenuContent: View {
         Divider()
         DevicePicker(title: "Speakers", sound: .speakers, inMenu: true)
         DevicePicker(title: "Microphone", sound: .microphones, inMenu: true)
-        Divider()
+        let charged = (InputDevice.connected(.mouse) + InputDevice.connected(.keyboard)).filter { $0.battery != nil }
+        if charged.isEmpty {
+            Divider()
+        } else {
+            // A section brings its own lines.
+            Section("Batteries") {
+                ForEach(charged, id: \.self) { device in
+                    Text("\(device.name): \(device.battery!.percent)%" + (device.battery!.low ? ", low" : ""))
+                }
+            }
+        }
         Button("Open \(appName)") { open() }
         Button("Check for Updates…") {
             open()

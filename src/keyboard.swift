@@ -1,18 +1,25 @@
 // The Keyboard tab: how each keyboard is connected, and where macOS puts screenshots.
 import IOKit
+import IOKit.ps
 import SwiftUI
 
-struct Keyboard: Hashable {
+// A connected keyboard or mouse.
+struct InputDevice: Hashable {
+    enum Kind: Int { case mouse = 2, keyboard = 6 }
+
     let name: String
     let connection: String
+    let builtIn: Bool
+    let battery: Battery?
 
     // macOS shows this list to every app. Only listening to the keys would need a permission.
-    static func connected() -> [Keyboard] {
-        let wanted = ["IOProviderClass": "IOHIDDevice", "IOPropertyMatch": ["PrimaryUsagePage": 1, "PrimaryUsage": 6]] as CFDictionary
+    static func connected(_ kind: Kind) -> [InputDevice] {
+        let wanted = ["IOProviderClass": "IOHIDDevice", "IOPropertyMatch": ["PrimaryUsagePage": 1, "PrimaryUsage": kind.rawValue]] as CFDictionary
         var services: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, wanted, &services) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(services) }
-        var found: [Keyboard] = []
+        let batteries = Battery.all()
+        var found: [InputDevice] = []
         while case let service = IOIteratorNext(services), service != 0 {
             defer { IOObjectRelease(service) }
             func value(_ key: String) -> Any? {
@@ -20,11 +27,14 @@ struct Keyboard: Hashable {
             }
             let builtIn = value("Built-In") as? Bool ?? false
             let name = (value("Product") as? String ?? "-").trimmingCharacters(in: .whitespaces)
-            let keyboard = builtIn ? Keyboard(name: "This Mac’s Keyboard", connection: "Built in")
-                : Keyboard(name: name, connection: words(value("Transport") as? String))
+            let model = [value("VendorID") as? Int, value("ProductID") as? Int]
+            let device = InputDevice(name: builtIn ? "This Mac’s Keyboard" : name,
+                                     connection: builtIn ? "Built in" : words(value("Transport") as? String),
+                                     builtIn: builtIn,
+                                     battery: model.contains(nil) ? nil : batteries.first { $0.model == model })
             // On a cable one keyboard can show up as several.
-            if !found.contains(keyboard) {
-                found.append(keyboard)
+            if !found.contains(device) {
+                found.append(device)
             }
         }
         return found.sorted { $0.name < $1.name }
@@ -33,6 +43,43 @@ struct Keyboard: Hashable {
     private static func words(_ transport: String?) -> String {
         guard let transport else { return "-" }
         return transport.hasPrefix("Bluetooth") ? "Bluetooth" : transport
+    }
+}
+
+// What macOS knows about the batteries of accessories, as in its own battery menu.
+struct Battery: Hashable {
+    let model: [Int?]
+    let percent: Int
+    let low: Bool
+
+    private typealias CopySources = @convention(c) (Int32) -> Unmanaged<CFTypeRef>?
+    private static let accessories: Int32 = 4
+    // A private call, also behind `pmset -g accps`. Without it no battery is shown.
+    private static let copySources = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "IOPSCopyPowerSourcesByType")
+        .map { unsafeBitCast($0, to: CopySources.self) }
+
+    static func all() -> [Battery] {
+        guard let sources = copySources?(accessories)?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(sources)?.takeRetainedValue() as? [CFTypeRef] else { return [] }
+        return list.compactMap { source in
+            guard let facts = IOPSGetPowerSourceDescription(sources, source)?.takeUnretainedValue() as? [String: Any],
+                  let vendor = facts["Vendor ID"] as? Int, let product = facts["Product ID"] as? Int,
+                  let now = facts["Current Capacity"] as? Int, let full = facts["Max Capacity"] as? Int, full > 0 else { return nil }
+            let percent = now * 100 / full
+            return Battery(model: [vendor, product], percent: percent, low: percent <= facts["Low Warn Level"] as? Int ?? 20)
+        }
+    }
+}
+
+struct BatteryLevel: View {
+    let percent: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("\(percent)%")
+            Image(systemName: "battery.\((percent + 12) / 25 * 25)percent")
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -66,12 +113,12 @@ enum Screenshots {
 
 @MainActor
 final class KeyboardState: ObservableObject {
-    @Published private(set) var keyboards = Keyboard.connected()
+    @Published private(set) var keyboards = InputDevice.connected(.keyboard)
     @Published private(set) var screenshotsAreCopied = Screenshots.areCopied
     @Published private(set) var refused = false
 
     func refresh() {
-        keyboards = Keyboard.connected()
+        keyboards = InputDevice.connected(.keyboard)
         screenshotsAreCopied = Screenshots.areCopied
     }
 
@@ -79,6 +126,30 @@ final class KeyboardState: ObservableObject {
         Screenshots.copy(on)
         refresh()
         refused = screenshotsAreCopied != on
+    }
+}
+
+struct KeyboardRow: View {
+    let keyboard: InputDevice
+
+    var body: some View {
+        LabeledContent {
+            if let battery = keyboard.battery {
+                BatteryLevel(percent: battery.percent)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Battery \(battery.percent)%")
+            } else if keyboard.connection == "Bluetooth" {
+                Text("-")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Battery unknown")
+            }
+        } label: {
+            Text(keyboard.name)
+            Text(keyboard.connection)
+            if keyboard.battery?.low == true {
+                Problem(text: "Battery low. Connect the charging cable.")
+            }
+        }
     }
 }
 
@@ -96,7 +167,7 @@ struct KeyboardView: View {
                     }
                 }
                 ForEach(state.keyboards, id: \.self) { keyboard in
-                    LabeledContent(keyboard.name, value: keyboard.connection)
+                    KeyboardRow(keyboard: keyboard)
                 }
             }
             Section {
