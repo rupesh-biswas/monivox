@@ -1,6 +1,6 @@
 # <img src="docs/icon.png" width="44" align="absmiddle" alt=""> MoniVox
 
-**External monitor and volume control for Mac.**
+**External monitor and volume control for Mac, with buttons for a Logitech MX Master 3S.**
 
 It keeps a MacBook and its monitors equally bright, and follows the light in the room. Your eyes no longer readjust each time you look at another screen. It also chooses the speakers and the microphone, and gives monitor speakers the volume control that macOS leaves out.
 
@@ -78,11 +78,40 @@ Monitors do not report how bright they really are, so the first match is an esti
 
 ### Why Accessibility
 
-Only the volume keys need a permission. MoniVox has to catch them before macOS does, which macOS allows only for apps that are switched on in System Settings > Privacy & Security > Accessibility. It subscribes only to media-key events (volume, mute, play and the like), never to ordinary keystrokes, and passes everything except the three volume keys straight through.
+The volume keys need this permission, and mouse buttons that press keys for you. MoniVox has to catch the volume keys before macOS does, which macOS allows only for apps that are switched on in System Settings > Privacy & Security > Accessibility. It subscribes only to media-key events (volume, mute, play and the like), never to ordinary keystrokes, and passes everything except the three volume keys straight through.
 
 **Switch Volume Keys for Monitors off before you take this permission away.** Developers [report](https://developer.apple.com/forums/thread/844416) that macOS can freeze keyboard and mouse when an app loses it while listening. MoniVox checks every two seconds and then stops listening, but that is not tested against the real freeze.
 
 macOS ties the permission to the app's signature. Every release has the same one, so an update keeps the permission. An app you build yourself does not: the installer then clears the old entry, macOS asks again, and you switch it on once more.
+
+## Mouse
+
+For a Logitech MX Master 3S connected by Bluetooth. It works without Logi Options+, which has to be quit first because it uses the same buttons.
+
+- **See the mouse:** battery, firmware and which of its three paired computers is in use.
+- **Change what the mouse keeps itself:** pointer speed, whether the wheel clicks or spins freely, and the direction of both wheels. MoniVox shows what the mouse reports back, never what it only asked for.
+- **Give its buttons actions:** switch on **Mouse Buttons** and choose one for each:
+
+  | Button | At first | Your choice |
+  |---|---|---|
+  | Thumb button, click | Mission Control | Any action |
+  | Thumb button, hold and move up or down | Mission Control, App Exposé | Any action |
+  | Thumb button, hold and move left or right | Nothing | Any action, such as the next desktop |
+  | Back, forward, wheel click, button behind the wheel | As usual | Any action |
+
+- **Drag the screen to the next desktop:** choose Desktop on the Right for moving left and Desktop on the Left for moving right. Hold the thumb button and the screen follows your hand, as on a trackpad. On macOS 26 the desktop changes in one step instead.
+- **Everything stays on this Mac.** No account, no usage data, no cloud copy of your settings.
+
+### Which permission for what
+
+| You use | Permission in Privacy & Security |
+|---|---|
+| Screens, speakers, microphone | None |
+| The Mouse tab, and buttons for Mission Control, App Exposé, Show Desktop, Apps or the wheel | Input Monitoring |
+| Buttons that press keys, such as Copy, Back, a desktop or a media key | Accessibility |
+| Volume Keys for Monitors | Accessibility |
+
+Newer versions of macOS call Accessibility **System & App Protection Override** and warn that it gives full control. macOS offers nothing smaller for pressing a key. MoniVox reads only the mouse through Input Monitoring, never the keyboard.
 
 ## What works with which screen
 
@@ -108,6 +137,7 @@ DDC/CI is how a computer talks to a monitor over the display cable. Most monitor
 | A monitor stops at about 75% | See the next section. |
 | An update fails | MoniVox says why. Run the install line again, which does the same from Terminal. |
 | Zoom keeps its own microphone | Apps with their own sound settings keep the device chosen there. |
+| A mouse button does nothing | Quit Logi Options+, then switch **Mouse Buttons** off and on. If the mouse itself seems stuck, switch it off and on. |
 | Anything else | `~/Library/Logs/MoniVox.log` says what the app tried. |
 
 ### A monitor that stops at about 75%
@@ -121,7 +151,8 @@ Raise the brightness once with the monitor's own buttons, choose "Yes", then cli
 - Auto Brightness needs a MacBook's light sensor. With the lid closed the sensor is covered, so the brightness stays where it is.
 - Two monitors of the same model look alike over the cable. The app never sends a command that could reach the wrong one: it only dims their picture, both share one saved setting, and their volume stays in their own menus. Not tested with two real ones.
 - Do not run it next to another app that changes brightness or colors, such as f.lux, Lunar or MonitorControl.
-- It uses private macOS interfaces (`DisplayServices`, `CoreBrightness`, `IOAVService`, the light sensor), which a macOS update can break.
+- It uses private macOS interfaces (`DisplayServices`, `CoreBrightness`, `IOAVService`, the light sensor, a call to the Dock for Mission Control), which a macOS update can break.
+- The Mouse tab knows only the MX Master 3S on Bluetooth, not through a USB receiver. Actions that press keys use their places on a US keyboard.
 - Tested on macOS 27.2 with a Dell S2725QC (USB-C, DDC/CI) and an LG W1643 (HDMI, no DDC/CI).
 
 ## For developers
@@ -145,14 +176,15 @@ $APP update           # the running app installs the newest version
 | `sound.m` | Speakers, microphones and volume |
 | `ddc.h`, `ddc.m` | Talking to a monitor over DDC/CI; every write is read back before it counts |
 | `volume-keys.m` | The volume keys, the on-screen level and the `monivox` command |
-| `app.swift`, `window.swift`, `sound.swift` | The window and the menu bar |
+| `mouse.m` | The mouse: its settings, its buttons and what they do |
+| `app.swift`, `window.swift`, `sound.swift`, `mouse.swift` | The window and the menu bar |
 | `updates.swift` | Newer versions; the app carries a copy of `install.sh`, which finds and installs them |
 
 **To release,** raise the version in `src/Info.plist` and merge. GitHub [builds and signs the app](.github/workflows/build.yml), installs, updates and removes it on a fresh Mac, then publishes it. The signing key exists only as a secret of this repository.
 
 ## Credits
 
-The DDC/CI framing follows [m1ddc](https://github.com/waydabber/m1ddc). [MonitorControl](https://github.com/MonitorControl/MonitorControl) is an established app for the brightness and volume of monitors.
+The DDC/CI framing follows [m1ddc](https://github.com/waydabber/m1ddc). [MonitorControl](https://github.com/MonitorControl/MonitorControl) is an established app for the brightness and volume of monitors. How an MX Master 3S talks over Bluetooth is described by [lazy-mouse](https://github.com/RRY/lazy-mouse) and [Mouser](https://github.com/TomBadash/Mouser). How macOS 27 expects a desktop swipe comes from [WhichSpace](https://github.com/gechr/WhichSpace) (MIT).
 
 ## License
 

@@ -148,6 +148,7 @@ struct MainView: View {
         TabView(selection: $tab) {
             Tab("Screens", systemImage: "display", value: "screens") { ScreensView() }
             Tab("Sound", systemImage: "speaker.wave.2", value: "sound") { SoundView() }
+            Tab("Mouse", systemImage: "computermouse", value: "mouse") { MouseView() }
         }
         .frame(minWidth: 460, minHeight: 360)
         .modifier(UpdateAnswer())
