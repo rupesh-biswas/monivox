@@ -575,14 +575,14 @@ struct MenuContent: View {
         Divider()
         DevicePicker(title: "Speakers", sound: .speakers, inMenu: true)
         DevicePicker(title: "Microphone", sound: .microphones, inMenu: true)
-        let charged = (InputDevice.connected(.mouse) + InputDevice.connected(.keyboard)).filter { $0.battery != nil }
+        let charged = InputDevice.withBattery
         if charged.isEmpty {
             Divider()
         } else {
             // A section brings its own lines.
             Section("Batteries") {
                 ForEach(charged, id: \.self) { device in
-                    Text("\(device.name): \(device.battery!.percent)%" + (device.battery!.low ? ", low" : ""))
+                    Text("\(device.name): \(device.battery!.inWords)")
                 }
             }
         }

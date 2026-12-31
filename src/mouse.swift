@@ -181,12 +181,7 @@ struct MouseSections: View {
 
     @ViewBuilder private var battery: some View {
         if let percent = state.battery {
-            HStack {
-                if state.charging == true {
-                    Text("Charging")
-                }
-                BatteryLevel(percent: percent)
-            }
+            BatteryLevel(percent: percent, charging: state.charging == true)
         } else {
             Text("-")
         }
@@ -256,24 +251,34 @@ struct ButtonActions {
     static func needsKeys(_ action: String) -> Bool {
         keys.contains { $0.actions.contains { $0.0 == action } }
     }
+
+    static func title(_ action: String) -> String {
+        (free + keys.flatMap(\.actions)).first { $0.0 == action }?.1 ?? action
+    }
 }
 
-// The choices stay in this app's settings on this Mac. A button without one does what macOS does with it.
+// The choices stay in this app's settings on this Mac. Without one a thumb gesture has its default, and any other button does what macOS does with it.
 @MainActor
 final class ButtonChoices: ObservableObject {
     static let shared = ButtonChoices()
     private static let key = "mouseActions"
-    private static let first = ["thumbClick": "missionControl", "thumbUp": "missionControl", "thumbDown": "appExpose"]
+    // Left and right pull the screen along with the hand, as on a trackpad.
+    static let defaults = ["thumbClick": "missionControl", "thumbUp": "missionControl", "thumbDown": "appExpose",
+                           "thumbLeft": "desktopRight", "thumbRight": "desktopLeft"]
 
-    @Published private(set) var choices = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? first
+    @Published private var choices = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+
+    private var inUse: [String: String] {
+        Self.defaults.merging(choices) { _, chosen in chosen }
+    }
 
     // What the helper is started with.
     var words: [String] {
-        choices.map { "\($0)=\($1)" }.sorted()
+        inUse.map { "\($0)=\($1)" }.sorted()
     }
 
     var needKeys: Bool {
-        choices.values.contains(where: ButtonActions.needsKeys)
+        inUse.values.contains(where: ButtonActions.needsKeys)
     }
 
     func choice(_ button: String) -> Binding<String> {
@@ -302,30 +307,30 @@ struct ButtonSections: View {
                     Problem(text: "Allow \(appName) in Input Monitoring settings, so it can read the buttons.")
                 }
             }
-            if helper.on && buttons.needKeys {
+            if helper.on && buttons.needKeys && !CGPreflightPostEventAccess() {
                 LabeledContent {
                     Button("Open Accessibility Settings…") { NSWorkspace.shared.open(accessibilitySettings) }
                 } label: {
-                    Text("Actions that press keys")
-                    Text("You chose one, and only these need \(appName) in Accessibility settings.")
+                    Text("Changing desktops and pressing keys")
+                    Text("These actions need \(appName) in Accessibility settings. The others work without.")
                 }
             }
         } footer: {
             Text("Quit Logi Options+ first, because it uses the same buttons.")
         }
         Section("Thumb Button") {
-            ButtonRow(title: "Click", symbol: "computermouse", button: "thumbClick", usual: "Nothing")
-            ButtonRow(title: "Hold and move up", symbol: "arrow.up", button: "thumbUp", usual: "Nothing")
-            ButtonRow(title: "Hold and move down", symbol: "arrow.down", button: "thumbDown", usual: "Nothing")
-            ButtonRow(title: "Hold and move left", symbol: "arrow.left", button: "thumbLeft", usual: "Nothing")
-            ButtonRow(title: "Hold and move right", symbol: "arrow.right", button: "thumbRight", usual: "Nothing")
+            ButtonRow(title: "Click", symbol: "computermouse", button: "thumbClick")
+            ButtonRow(title: "Hold and move up", symbol: "arrow.up", button: "thumbUp")
+            ButtonRow(title: "Hold and move down", symbol: "arrow.down", button: "thumbDown")
+            ButtonRow(title: "Hold and move left", symbol: "arrow.left", button: "thumbLeft")
+            ButtonRow(title: "Hold and move right", symbol: "arrow.right", button: "thumbRight")
         }
         .disabled(!helper.on)
         Section("Other Buttons") {
-            ButtonRow(title: "Back button", symbol: "chevron.backward", button: "back", usual: "As Usual")
-            ButtonRow(title: "Forward button", symbol: "chevron.forward", button: "forward", usual: "As Usual")
-            ButtonRow(title: "Wheel click", symbol: "circle.circle", button: "middle", usual: "As Usual")
-            ButtonRow(title: "Button behind the wheel", symbol: "button.programmable", button: "wheelButton", usual: "As Usual")
+            ButtonRow(title: "Back button", symbol: "chevron.backward", button: "back")
+            ButtonRow(title: "Forward button", symbol: "chevron.forward", button: "forward")
+            ButtonRow(title: "Wheel click", symbol: "circle.circle", button: "middle")
+            ButtonRow(title: "Button behind the wheel", symbol: "button.programmable", button: "wheelButton")
         }
         .disabled(!helper.on)
     }
@@ -336,15 +341,13 @@ struct ButtonRow: View {
     let title: String
     let symbol: String
     let button: String
-    // What it does without a choice.
-    let usual: String
 
     var body: some View {
+        let usual = ButtonChoices.defaults[button].map { "Default: " + ButtonActions.title($0) } ?? "As Usual"
         Picker(selection: buttons.choice(button)) {
             Text(usual).tag("")
             Divider()
-            // Without a choice a thumb gesture does nothing anyway.
-            ForEach(ButtonActions.free.filter { $0.0 != "nothing" || usual != "Nothing" }, id: \.0) { Text($0.1).tag($0.0) }
+            ForEach(ButtonActions.free, id: \.0) { Text($0.1).tag($0.0) }
             ForEach(ButtonActions.keys, id: \.title) { group in
                 Section("\(group.title) (presses keys)") {
                     ForEach(group.actions, id: \.0) { Text($0.1).tag($0.0) }

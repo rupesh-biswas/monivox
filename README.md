@@ -92,20 +92,20 @@ For a Logitech MX Master 3S connected by Bluetooth. It works without Logi Option
 - **Change what the mouse keeps itself:** pointer speed, whether the wheel clicks or spins freely, and the direction of both wheels. MoniVox shows what the mouse reports back, never what it only asked for.
 - **Give its buttons actions:** switch on **Mouse Buttons** and choose one for each:
 
-  | Button | At first | Your choice |
+  | Button | Default | Your choice |
   |---|---|---|
   | Thumb button, click | Mission Control | Any action |
   | Thumb button, hold and move up or down | Mission Control, App Exposé | Any action |
-  | Thumb button, hold and move left or right | Nothing | Any action, such as the next desktop |
+  | Thumb button, hold and move left or right | The desktop on the right or left | Any action |
   | Back, forward, wheel click, button behind the wheel | As usual | Any action |
 
-- **Drag the screen to the next desktop:** choose Desktop on the Right for moving left and Desktop on the Left for moving right. Hold the thumb button and the screen follows your hand, as on a trackpad. On macOS 26 the desktop changes in one step instead.
+- **Drag the screen to the next desktop:** hold the thumb button and move left or right, and the screen follows your hand, as on a trackpad. This needs Accessibility; the other defaults work without. On macOS 26 the desktop changes in one step instead.
 - **Everything stays on this Mac.** No account, no usage data, no cloud copy of your settings.
 
 ## Keyboard
 
 - **Screenshots to the clipboard.** Switch on **Copy screenshots to the clipboard**, and the screenshot key of your keyboard and Shift-Command-4 copy the area you select, ready to paste, instead of saving a file on the Desktop. It is macOS's own setting (Shift-Command-5 > Options), so it covers every keyboard and Shift-Command-3 too, and it stays after you quit or remove MoniVox. Switched off, your earlier choice comes back.
-- **See each keyboard,** whether it is on Bluetooth or USB, and its battery. This updates by itself. The menu in the menu bar shows the batteries of your keyboard and mouse too, a few minutes old at most. MoniVox says when macOS counts one as low.
+- **See each keyboard,** whether it is on Bluetooth or USB, and its battery. This updates by itself. The menu in the menu bar shows the batteries of your keyboard and mouse too, a few minutes old at most. MoniVox says when macOS counts one as low, and when a Bluetooth keyboard charges on this Mac's USB. At another charger macOS may not know it. A charging mouse shows in the Mouse tab.
 - **No permission needed.** MoniVox never sees what you type here.
 
 ### Which permission for what
