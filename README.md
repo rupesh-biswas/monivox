@@ -105,7 +105,7 @@ For a Logitech MX Master 3S connected by Bluetooth. It works without Logi Option
 ## Keyboard
 
 - **Screenshots to the clipboard.** Switch on **Copy screenshots to the clipboard**, and the screenshot key of your keyboard and Shift-Command-4 copy the area you select, ready to paste, instead of saving a file on the Desktop. It is macOS's own setting (Shift-Command-5 > Options), so it covers every keyboard and Shift-Command-3 too, and it stays after you quit or remove MoniVox. Switched off, your earlier choice comes back.
-- **See each keyboard,** whether it is on Bluetooth or USB, and its battery. This updates by itself. The menu in the menu bar shows the batteries of your keyboard and mouse too, a few minutes old at most. MoniVox says when macOS counts one as low.
+- **See each keyboard,** whether it is on Bluetooth or USB, and its battery. This updates by itself. The menu in the menu bar shows the batteries of your keyboard and mouse too, a few minutes old at most. MoniVox says when macOS counts one as low, and when a Bluetooth keyboard charges on this Mac's USB. At another charger macOS may not know it. A charging mouse shows in the Mouse tab.
 - **No permission needed.** MoniVox never sees what you type here.
 
 ### Which permission for what

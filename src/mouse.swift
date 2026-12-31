@@ -181,12 +181,7 @@ struct MouseSections: View {
 
     @ViewBuilder private var battery: some View {
         if let percent = state.battery {
-            HStack {
-                if state.charging == true {
-                    Text("Charging")
-                }
-                BatteryLevel(percent: percent)
-            }
+            BatteryLevel(percent: percent, charging: state.charging == true)
         } else {
             Text("-")
         }

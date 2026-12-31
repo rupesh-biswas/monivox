@@ -9,7 +9,6 @@ struct InputDevice: Hashable {
 
     let name: String
     let connection: String
-    let builtIn: Bool
     let battery: Battery?
 
     // macOS shows this list to every app. Only listening to the keys would need a permission.
@@ -18,8 +17,9 @@ struct InputDevice: Hashable {
         var services: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, wanted, &services) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(services) }
-        let batteries = Battery.all()
-        var found: [InputDevice] = []
+        struct Model: Hashable { let name: String, builtIn: Bool, numbers: [Int?] }
+        // On its cable a Bluetooth keyboard shows up a second time, or even more often.
+        var connections: [Model: Set<String>] = [:]
         while case let service = IOIteratorNext(services), service != 0 {
             defer { IOObjectRelease(service) }
             func value(_ key: String) -> Any? {
@@ -27,18 +27,30 @@ struct InputDevice: Hashable {
             }
             let builtIn = value("Built-In") as? Bool ?? false
             let name = (value("Product") as? String ?? "-").trimmingCharacters(in: .whitespaces)
-            let model = [value("VendorID") as? Int, value("ProductID") as? Int]
-            let device = InputDevice(name: builtIn ? "This Mac’s Keyboard" : name,
-                                     connection: builtIn ? "Built in" : words(value("Transport") as? String),
-                                     builtIn: builtIn,
-                                     battery: model.contains(nil) ? nil : batteries.first { $0.model == model })
-            // On a cable one keyboard can show up as several.
-            if !found.contains(device) {
-                found.append(device)
-            }
+            let model = Model(name: builtIn ? "This Mac’s Keyboard" : name, builtIn: builtIn,
+                              numbers: [value("VendorID") as? Int, value("ProductID") as? Int])
+            connections[model, default: []].insert(builtIn ? "Built in" : words(value("Transport") as? String))
         }
-        return found.sorted { $0.name < $1.name }
+        let batteries = Battery.all()
+        return connections.map { model, connections in
+            var battery = model.numbers.contains(nil) ? nil : batteries.first { $0.model == model.numbers }
+            // macOS does not say that a keyboard charges, but it sees the cable.
+            if let percent = battery?.percent, percent < 100, connections.contains(usb) {
+                battery?.charging = true
+            }
+            return InputDevice(name: model.name, connection: connections.sorted().joined(separator: " and "), battery: battery)
+        }
+        .sorted { $0.name < $1.name }
     }
+
+    static var withBattery: [InputDevice] {
+        let keyboards = connected(.keyboard)
+        // On its cable a keyboard can call itself a mouse too.
+        let mice = connected(.mouse).filter { mouse in !keyboards.contains { $0.name == mouse.name } }
+        return (mice + keyboards).filter { $0.battery != nil }
+    }
+
+    private static let usb = "USB"
 
     private static func words(_ transport: String?) -> String {
         guard let transport else { return "-" }
@@ -51,6 +63,11 @@ struct Battery: Hashable {
     let model: [Int?]
     let percent: Int
     let low: Bool
+    var charging: Bool
+
+    var inWords: String {
+        "\(percent)%" + (charging ? ", charging" : low ? ", low" : "")
+    }
 
     private typealias CopySources = @convention(c) (Int32) -> Unmanaged<CFTypeRef>?
     private static let accessories: Int32 = 4
@@ -66,16 +83,23 @@ struct Battery: Hashable {
                   let vendor = facts["Vendor ID"] as? Int, let product = facts["Product ID"] as? Int,
                   let now = facts["Current Capacity"] as? Int, let full = facts["Max Capacity"] as? Int, full > 0 else { return nil }
             let percent = now * 100 / full
-            return Battery(model: [vendor, product], percent: percent, low: percent <= facts["Low Warn Level"] as? Int ?? 20)
+            return Battery(model: [vendor, product], percent: percent, low: percent <= facts["Low Warn Level"] as? Int ?? 20,
+                           charging: facts["Is Charging"] as? Bool ?? false)
         }
     }
 }
 
 struct BatteryLevel: View {
     let percent: Int
+    let charging: Bool
 
     var body: some View {
         HStack(spacing: 4) {
+            if charging {
+                Image(systemName: "bolt.fill")
+                    .accessibilityHidden(true)
+                Text("Charging,")
+            }
             Text("\(percent)%")
             Image(systemName: "battery.\((percent + 12) / 25 * 25)percent")
                 .accessibilityHidden(true)
@@ -135,9 +159,9 @@ struct KeyboardRow: View {
     var body: some View {
         LabeledContent {
             if let battery = keyboard.battery {
-                BatteryLevel(percent: battery.percent)
+                BatteryLevel(percent: battery.percent, charging: battery.charging)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Battery \(battery.percent)%")
+                    .accessibilityLabel("Battery \(battery.inWords)")
             } else if keyboard.connection == "Bluetooth" {
                 Text("-")
                     .accessibilityElement(children: .ignore)
@@ -146,7 +170,7 @@ struct KeyboardRow: View {
         } label: {
             Text(keyboard.name)
             Text(keyboard.connection)
-            if keyboard.battery?.low == true {
+            if let battery = keyboard.battery, battery.low && !battery.charging {
                 Problem(text: "Battery low. Connect the charging cable.")
             }
         }
