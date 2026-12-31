@@ -31,6 +31,8 @@ enum Main {
     }
 }
 
+let helpPage = URL(string: "https://github.com/rupesh-biswas/monivox#readme")!
+
 struct MoniVoxApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @AppStorage(menuBarIconKey) private var menuBarIcon = true
@@ -52,7 +54,20 @@ struct MoniVoxApp: App {
         .windowResizability(.contentMinSize)
         .defaultSize(width: 520, height: 760)
         .commands {
-            CommandGroup(replacing: .help) {}
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { openTab("general") }
+                    .keyboardShortcut(",")
+            }
+            CommandGroup(before: .toolbar) {
+                ForEach(Array(tabs.enumerated()), id: \.offset) { place, tab in
+                    Button(tab.1) { openTab(tab.0) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(place + 1))))
+                }
+                Divider()
+            }
+            CommandGroup(replacing: .help) {
+                Button("\(appName) Help") { NSWorkspace.shared.open(helpPage) }
+            }
             CommandGroup(after: .appInfo) { Button("Check for Updates…") { Updates.shared.check() } }
         }
 
@@ -60,6 +75,11 @@ struct MoniVoxApp: App {
             MenuContent()
                 .environmentObject(menuModel)
         }
+    }
+
+    private func openTab(_ tab: String) {
+        UserDefaults.standard.set(tab, forKey: tabKey)
+        openWindow(id: "main")
     }
 }
 

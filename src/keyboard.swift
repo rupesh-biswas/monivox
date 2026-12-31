@@ -18,9 +18,10 @@ struct Keyboard: Hashable {
             func value(_ key: String) -> Any? {
                 IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
             }
-            let name = (value("Product") as? String ?? "-").trimmingCharacters(in: .whitespaces)
             let builtIn = value("Built-In") as? Bool ?? false
-            let keyboard = Keyboard(name: name, connection: builtIn ? "Built in" : words(value("Transport") as? String))
+            let name = (value("Product") as? String ?? "-").trimmingCharacters(in: .whitespaces)
+            let keyboard = builtIn ? Keyboard(name: "This Mac’s Keyboard", connection: "Built in")
+                : Keyboard(name: name, connection: words(value("Transport") as? String))
             // On a cable one keyboard can show up as several.
             if !found.contains(keyboard) {
                 found.append(keyboard)
@@ -88,8 +89,11 @@ struct KeyboardView: View {
         Form {
             Section("Keyboards") {
                 if state.keyboards.isEmpty {
-                    Text("Nothing connected")
-                        .foregroundStyle(.secondary)
+                    LabeledContent {
+                    } label: {
+                        Text("Nothing connected")
+                        Text("Connect a keyboard by Bluetooth or USB.")
+                    }
                 }
                 ForEach(state.keyboards, id: \.self) { keyboard in
                     LabeledContent(keyboard.name, value: keyboard.connection)
@@ -97,15 +101,14 @@ struct KeyboardView: View {
             }
             Section {
                 Toggle(isOn: Binding { state.screenshotsAreCopied } set: { state.copyScreenshots($0) }) {
-                    Text("Copy Screenshots to the Clipboard")
-                    Text("The screenshot key and Shift-Command-4 copy the part you select, ready to paste. No file is saved.")
+                    Text("Copy screenshots to the clipboard")
+                    Text("The screenshot key and Shift-Command-4 copy the area you select, ready to paste.")
                 }
                 if state.refused {
-                    Label("macOS did not take the change.", systemImage: "exclamationmark.triangle.fill")
-                        .symbolRenderingMode(.multicolor)
+                    Problem(text: "macOS did not take the change. Try once more.")
                 }
             } footer: {
-                Text("Works on every keyboard, by Bluetooth or USB. It is macOS’s own choice under Shift-Command-5 > Options, so it stays after you quit.")
+                Text("Works the same with every keyboard, on Bluetooth or USB. This is macOS’s own setting, so it stays after you quit.")
             }
         }
         .formStyle(.grouped)

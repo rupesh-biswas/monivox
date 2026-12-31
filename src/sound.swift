@@ -20,8 +20,7 @@ struct SoundView: View {
                     LabeledContent {
                         Button("Open Accessibility Settings…") { NSWorkspace.shared.open(accessibilitySettings) }
                     } label: {
-                        Label("Allow \(appName) in Accessibility settings, so it can catch these keys.", systemImage: "exclamationmark.triangle.fill")
-                            .symbolRenderingMode(.multicolor)
+                        Problem(text: "Allow \(appName) in Accessibility settings, so it can catch these keys.")
                     }
                 }
             }
