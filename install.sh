@@ -94,7 +94,7 @@ build() {
     clang $warnings -c src/engine.m -o build/engine.o
     clang $warnings -c src/sound.m -o build/sound.o
     swiftc -O -swift-version 5 -parse-as-library -target "arm64-apple-macos$MIN_MACOS" -import-objc-header src/sound.h \
-        src/app.swift src/window.swift src/sound.swift src/mouse.swift src/updates.swift build/engine.o build/sound.o \
+        src/app.swift src/window.swift src/sound.swift src/mouse.swift src/keyboard.swift src/updates.swift build/engine.o build/sound.o \
         -framework AppKit -framework CoreAudio -framework IOKit -o "$tools/$NAME"
 
     clang $warnings src/mkicon.m -framework AppKit -o build/mkicon
