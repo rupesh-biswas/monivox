@@ -6,7 +6,9 @@
 #import <IOKit/hid/IOHIDLib.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
 #include <IOKit/hidsystem/ev_keymap.h>
+#include <arpa/inet.h>
 #include <dlfcn.h>
+#include <mach/mach_time.h>
 #include <unistd.h>
 
 #define NO_PERMISSION 75
@@ -126,6 +128,78 @@ static Gesture released(const Hold *hold) {
     return hold->first == NOTHING ? CLICK : NOTHING;
 }
 
+// -- Changing desktop, following the hand like a trackpad does
+
+// The hand moves this far for a whole desktop: one inch at any pointer speed.
+static int desktop_distance = 1000;
+// travel and speed are in desktops, and desktops per second. One hold moves one desktop at most.
+typedef struct { bool on; int direction; double travel, speed, last; } Slide;
+
+static void slide_moved(Slide *slide, int dx, double now) {
+    double step = (double)dx * slide->direction / desktop_distance;
+    double seconds = fmax(now - slide->last, 0.004);
+    slide->speed = 0.6 * step / seconds + 0.4 * slide->speed;
+    slide->travel = fmin(fmax(slide->travel + step, -1), 1);
+    slide->last = now;
+}
+
+// The speed to end with: its sign tells the Dock to go on or to go back. A quick flick goes on.
+static double slide_released(const Slide *slide, double now) {
+    double side = slide->travel < 0 ? -1 : 1;
+    double onward = now - slide->last > PAUSE ? 0 : slide->speed * side;
+    bool go_on = onward > 0.5 || (onward > -0.5 && fabs(slide->travel) > 0.4);
+    return side * (go_on ? fmax(onward, 2) : fmin(onward, -2));
+}
+
+typedef enum { BEGAN = 1, CHANGED = 2, ENDED = 4, TAKEN_BACK = 8 } Phase;
+
+// What a trackpad swipe carries on macOS 27. Layout from WhichSpace (MIT, github.com/gechr/WhichSpace).
+typedef struct { uint32_t size, type, options; uint8_t depth, unused[3]; } Part;
+typedef struct __attribute__((packed)) {
+    uint64_t time, sender;
+    uint32_t options, extra, parts;
+    Part swipe;
+    int32_t x, y, z;
+    uint32_t mask;
+    uint16_t motion, flavor;
+    int32_t progress;
+    Part velocity;
+    int32_t speed_x, speed_y, speed_z;
+} Swipe;
+enum { SWIPE_PART = 23, VELOCITY_PART = 9, SIDEWAYS = 1, FOR_DOCK = 3, SWIPE_FIELD = 4205, DOCK_EVENT = 30 };
+
+static int32_t fixed(double value) {
+    return (int32_t)(fmin(fmax(value, -32000), 32000) * 65536);
+}
+
+static CGEventRef create_swipe(Phase phase, double travel, double speed) {
+    CGEventRef plain = CGEventCreate(NULL);
+    CGEventSetIntegerValueField(plain, 55, DOCK_EVENT);
+    CGEventSetIntegerValueField(plain, 110, SWIPE_PART);
+    CGEventSetIntegerValueField(plain, 123, SIDEWAYS);
+    CGEventSetDoubleValueField(plain, 124, travel);
+    CGEventSetDoubleValueField(plain, 125, 0.1);
+    CGEventSetDoubleValueField(plain, 129, speed);
+    CGEventSetIntegerValueField(plain, 132, phase);
+    CGEventSetIntegerValueField(plain, 134, phase);
+    CGEventSetDoubleValueField(plain, 138, FOR_DOCK);
+    uint64_t now = mach_absolute_time();
+    CGEventSetDoubleValueField(plain, 169, (double)now);
+    NSMutableData *data = [CFBridgingRelease(CGEventCreateData(NULL, plain)) mutableCopy];
+    CFRelease(plain);
+    Swipe swipe = {
+        .time = now, .parts = 2,
+        .swipe = {.size = 40, .type = SWIPE_PART, .options = (uint32_t)phase << 24},
+        .x = fixed(0.1), .motion = SIDEWAYS, .flavor = FOR_DOCK, .progress = fixed(-travel),
+        .velocity = {.size = 28, .type = VELOCITY_PART, .depth = 1},
+        .speed_x = fixed(-speed),
+    };
+    uint16_t head[] = {htons(sizeof(swipe)), htons(SWIPE_FIELD)};
+    [data appendBytes:head length:sizeof(head)];
+    [data appendBytes:&swipe length:sizeof(swipe)];
+    return CGEventCreateFromData(NULL, (__bridge CFDataRef)data);
+}
+
 // Feeds equal steps 8 ms apart, returns the last gesture seen and counts them.
 static Gesture stroke(Hold *hold, double *now, int steps, int dx, int dy, int *count) {
     Gesture seen = NOTHING;
@@ -228,6 +302,23 @@ static bool choose(const char *choice) {
     return true;
 }
 
+// Hands the event to macOS and reads its sideways swipe back. NAN when macOS finds none in it.
+static double swipe_seen_by_macos(Phase phase, double travel) {
+    CFTypeRef (*inner)(CGEventRef) = (CFTypeRef (*)(CGEventRef))dlsym(RTLD_DEFAULT, "CGEventCopyIOHIDEvent");
+    uint32_t (*type)(CFTypeRef) = (uint32_t (*)(CFTypeRef))dlsym(RTLD_DEFAULT, "IOHIDEventGetType");
+    double (*value)(CFTypeRef, uint32_t) = (double (*)(CFTypeRef, uint32_t))dlsym(RTLD_DEFAULT, "IOHIDEventGetFloatValue");
+    CGEventRef event = create_swipe(phase, travel, 0);
+    CFTypeRef found = event != NULL && inner != NULL ? inner(event) : NULL;
+    double progress = found != NULL && type(found) == SWIPE_PART ? value(found, SWIPE_PART << 16 | 2) : NAN;
+    if (found != NULL) {
+        CFRelease(found);
+    }
+    if (event != NULL) {
+        CFRelease(event);
+    }
+    return progress;
+}
+
 static int selfcheck(void) {
     int failures = 0;
 #define CHECK(what) do { if (!(what)) { failures++; printf("FAILED %s\n", #what); } } while (0)
@@ -282,6 +373,31 @@ static int selfcheck(void) {
     h = (Hold){0}; count = 0;
     CHECK(moved(&h, 81, 178, now += 0.008) == NOTHING && moved(&h, 1, -9, now += 0.008) == NOTHING);
     CHECK(released(&h) == CLICK);
+    // a slow drag past the middle goes on, a short one goes back
+    Slide v = {.on = true, .direction = 1, .last = now};
+    for (int i = 0; i < 50; i++) {
+        slide_moved(&v, 10, now += 0.008);
+    }
+    CHECK(fabs(v.travel - 0.5) < 0.001 && slide_released(&v, now + 1) > 0);
+    v.travel = 0.2;
+    CHECK(slide_released(&v, now + 1) < 0);
+    // a quick flick goes on although it is short, and pulling back goes back
+    v = (Slide){.on = true, .direction = 1, .last = now};
+    slide_moved(&v, 60, now += 0.008);
+    slide_moved(&v, 60, now += 0.008);
+    CHECK(v.travel < 0.2 && slide_released(&v, now) > 0);
+    v.travel = 0.8;
+    slide_moved(&v, -60, now += 0.008);
+    slide_moved(&v, -60, now += 0.008);
+    CHECK(v.travel > 0.6 && slide_released(&v, now) < 0);
+    // the other way round, and never more than one desktop
+    v = (Slide){.on = true, .direction = 1, .last = now};
+    slide_moved(&v, -5568, now += 0.008);
+    CHECK(v.travel == -1 && slide_released(&v, now) < 0);
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27) {
+        CHECK(fabs(swipe_seen_by_macos(CHANGED, 0.25) + 0.25) < 0.001);
+        CHECK(fabs(swipe_seen_by_macos(BEGAN, -0.5) - 0.5) < 0.001);
+    }
     // slanted, as real hands do it: the longer way counts, and it is no click
     h = (Hold){0}; count = 0;
     CHECK(stroke(&h, &now, 40, 14, 10, &count) == RIGHT && count == 1 && released(&h) == NOTHING);
@@ -336,6 +452,8 @@ static struct { bool open, done, refused; uint8_t feature, function, reply[REPLY
 
 static void act(const Action *action);
 static void act_on_thumb(Gesture gesture);
+static void on_thumb_movement(int dx, int dy);
+static void end_slide(void);
 
 static bool send_once(uint8_t feature, uint8_t function, const uint8_t *params, int count) {
     uint8_t body[BODY];
@@ -397,13 +515,14 @@ static void on_body(const uint8_t *body, CFIndex length) {
     int dx = 0;
     int dy = 0;
     if (movement_in(body, length, button_feature, &dx, &dy)) {
-        act_on_thumb(moved(&hold, dx, dy, NSProcessInfo.processInfo.systemUptime));
+        on_thumb_movement(dx, dy);
     } else if (buttons_in(body, length, button_feature, held) == BUTTONS) {
         static bool thumb_was_down;
         bool thumb_down = is_in(THUMB, held);
         if (thumb_down && !thumb_was_down) {
             hold = (Hold){0};
         } else if (!thumb_down && thumb_was_down) {
+            end_slide();
             act_on_thumb(released(&hold));
         }
         thumb_was_down = thumb_down;
@@ -475,6 +594,7 @@ static void on_removal(void *context, IOReturn result, void *sender, IOHIDDevice
     if (device != mouse) {
         return;
     }
+    end_slide();
     CFRelease(output);
     CFRelease(mouse);
     output = NULL;
@@ -690,6 +810,34 @@ static void turn_wheel(void) {
     });
 }
 
+static Slide slide;
+
+static void send_swipe(Phase phase, double speed) {
+    // The Dock turns these around when Natural scrolling is off.
+    NSNumber *natural = [NSUserDefaults.standardUserDefaults objectForKey:@"com.apple.swipescrolldirection"];
+    int way = natural == nil || natural.boolValue ? 1 : -1;
+    CGEventRef event = create_swipe(phase, slide.travel * way, speed * way);
+    if (event == NULL) {
+        NSLog(@"FAILED: macOS did not accept the swipe");
+        return;
+    }
+    CGEventPost(kCGSessionEventTap, event);
+    CFRelease(event);
+}
+
+static void end_slide(void) {
+    if (!slide.on) {
+        return;
+    }
+    slide.on = false;
+    double speed = slide_released(&slide, NSProcessInfo.processInfo.systemUptime);
+    bool goes_on = speed * slide.travel > 0;
+    send_swipe(goes_on ? ENDED : TAKEN_BACK, speed);
+    if (getenv("MONIVOX_TALK") != NULL) {
+        NSLog(@"slide %s, travel %.2f, speed %.1f", goes_on ? "goes on" : "goes back", slide.travel, slide.speed);
+    }
+}
+
 static bool needs_keys(const Action *action) {
     return action != NULL && (action->how == PRESS_KEY || action->how == PRESS_MEDIA_KEY);
 }
@@ -727,6 +875,42 @@ static void act_on_thumb(Gesture gesture) {
     }
 }
 
+static int desktop_direction(const Action *action) {
+    if (action == action_named("desktopLeft")) {
+        return -1;
+    }
+    return action != NULL && action == action_named("desktopRight") ? 1 : 0;
+}
+
+// False when this gesture is no change of desktop, or when only the keys can do it.
+static bool begin_slide(Gesture gesture, double now) {
+    int direction = 0;
+    for (int i = 0; i < BUTTON_COUNT; i++) {
+        if ((gesture == LEFT || gesture == RIGHT) && buttons[i].gesture == gesture) {
+            direction = desktop_direction(buttons[i].action);
+        }
+    }
+    if (direction == 0 || NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27 || !CGPreflightPostEventAccess()) {
+        return false;
+    }
+    slide = (Slide){.on = true, .direction = gesture == LEFT ? -direction : direction, .last = now};
+    send_swipe(BEGAN, 0);
+    return true;
+}
+
+static void on_thumb_movement(int dx, int dy) {
+    double now = NSProcessInfo.processInfo.systemUptime;
+    if (!slide.on) {
+        Gesture gesture = moved(&hold, dx, dy, now);
+        if (!begin_slide(gesture, now)) {
+            act_on_thumb(gesture);
+            return;
+        }
+    }
+    slide_moved(&slide, dx, now);
+    send_swipe(CHANGED, slide.speed);
+}
+
 // -- The buttons
 
 static void share(int button, uint8_t how) {
@@ -744,7 +928,8 @@ static void take_buttons(void) {
     uint8_t sensor = 0;
     uint8_t speed_feature = index_of(SPEED);
     if (speed_feature != 0 && ask(speed_feature, 2, &sensor, 1, reply)) {
-        swipe_distance = word(reply + 1) * 12 / 100;
+        desktop_distance = word(reply + 1);
+        swipe_distance = desktop_distance * 12 / 100;
     }
     button_feature = index_of(BUTTONS_FEATURE);
     if (button_feature == 0) {
@@ -768,6 +953,7 @@ static void take_buttons(void) {
 
 // Without this the buttons would stay dead until the mouse is switched off and on.
 static void give_back_and_leave(void) {
+    end_slide();
     for (int i = 0; i < BUTTON_COUNT && mouse != NULL && button_feature != 0; i++) {
         if (buttons[i].action != NULL) {
             uint8_t params[] = {(uint8_t)(buttons[i].number >> 8), (uint8_t)buttons[i].number, GIVE_BACK};

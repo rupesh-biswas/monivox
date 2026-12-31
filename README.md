@@ -99,6 +99,7 @@ For a Logitech MX Master 3S connected by Bluetooth. It works without Logi Option
   | Thumb button, hold and move left or right | Nothing | Any action, such as the next desktop |
   | Back, forward, wheel click, button behind the wheel | As usual | Any action |
 
+- **Drag the screen to the next desktop:** choose Desktop on the Right for moving left and Desktop on the Left for moving right. Hold the thumb button and the screen follows your hand, as on a trackpad. On macOS 26 the desktop changes in one step instead.
 - **Everything stays on this Mac.** No account, no usage data, no cloud copy of your settings.
 
 ### Which permission for what
@@ -183,7 +184,7 @@ $APP update           # the running app installs the newest version
 
 ## Credits
 
-The DDC/CI framing follows [m1ddc](https://github.com/waydabber/m1ddc). [MonitorControl](https://github.com/MonitorControl/MonitorControl) is an established app for the brightness and volume of monitors. How an MX Master 3S talks over Bluetooth is described by [lazy-mouse](https://github.com/RRY/lazy-mouse) and [Mouser](https://github.com/TomBadash/Mouser).
+The DDC/CI framing follows [m1ddc](https://github.com/waydabber/m1ddc). [MonitorControl](https://github.com/MonitorControl/MonitorControl) is an established app for the brightness and volume of monitors. How an MX Master 3S talks over Bluetooth is described by [lazy-mouse](https://github.com/RRY/lazy-mouse) and [Mouser](https://github.com/TomBadash/Mouser). How macOS 27 expects a desktop swipe comes from [WhichSpace](https://github.com/gechr/WhichSpace) (MIT).
 
 ## License
 
