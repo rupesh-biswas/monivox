@@ -112,14 +112,14 @@ struct MouseView: View {
                     }
                 }
             case .notFound:
-                Section { Text("No MX Master 3S found on Bluetooth. Move the mouse to wake it up.").foregroundStyle(.secondary) }
+                Section { again("No MX Master 3S found on Bluetooth", "Move the mouse to wake it up.") }
             case .failed:
-                Section { Text("The mouse did not answer.").foregroundStyle(.secondary) }
+                Section { again("The mouse did not answer", "Move it to wake it up. If that does not help, switch it off and on.") }
             case .found(let state):
                 MouseSections(state: state)
             }
             if mouse.refused {
-                Section { Text("The mouse did not take the change.").foregroundStyle(.secondary) }
+                Section { Problem(text: "The mouse did not take the change. Try once more.") }
             }
             ButtonSections()
         }
@@ -127,6 +127,15 @@ struct MouseView: View {
         // macOS says that the window is seen only a moment after it opens.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { _ in look() }
         .onAppear { look() }
+    }
+
+    private func again(_ problem: String, _ advice: String) -> some View {
+        LabeledContent {
+            Button("Try Again") { mouse.read() }
+        } label: {
+            Text(problem)
+            Text(advice)
+        }
     }
 
     private func look() {
@@ -205,7 +214,13 @@ struct SpeedRow: View {
         let shown = Int(mouse.draggedSpeed ?? Double(speed)) / step * step
         LabeledContent {
             Slider(value: Binding { mouse.draggedSpeed ?? Double(speed) } set: { mouse.draggedSpeed = $0 },
-                   in: Double(range.lowerBound)...Double(range.upperBound)) { editing in
+                   in: Double(range.lowerBound)...Double(range.upperBound)) {
+                EmptyView()
+            } minimumValueLabel: {
+                Text("Slower").font(.caption)
+            } maximumValueLabel: {
+                Text("Faster").font(.caption)
+            } onEditingChanged: { editing in
                 if !editing && mouse.draggedSpeed != nil {
                     mouse.set("speed", to: String(shown))
                 }
@@ -277,8 +292,7 @@ struct ButtonSections: View {
                 LabeledContent {
                     Button("Open Input Monitoring…") { NSWorkspace.shared.open(inputMonitoringSettings) }
                 } label: {
-                    Label("Allow \(appName) in Input Monitoring settings, so it can read the buttons.", systemImage: "exclamationmark.triangle.fill")
-                        .symbolRenderingMode(.multicolor)
+                    Problem(text: "Allow \(appName) in Input Monitoring settings, so it can read the buttons.")
                 }
             }
             if helper.on && buttons.needKeys {

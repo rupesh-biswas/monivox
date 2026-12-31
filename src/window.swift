@@ -141,23 +141,54 @@ final class Model: ObservableObject {
     }
 }
 
+let tabKey = "tab"
+let tabs = [("screens", "Screens"), ("sound", "Sound"), ("mouse", "Mouse"), ("keyboard", "Keyboard"), ("general", "General")]
+
 struct MainView: View {
-    @AppStorage("tab") private var tab = "screens"
+    @AppStorage(tabKey) private var tab = "screens"
 
     var body: some View {
         TabView(selection: $tab) {
             Tab("Screens", systemImage: "display", value: "screens") { ScreensView() }
             Tab("Sound", systemImage: "speaker.wave.2", value: "sound") { SoundView() }
             Tab("Mouse", systemImage: "computermouse", value: "mouse") { MouseView() }
+            Tab("Keyboard", systemImage: "keyboard", value: "keyboard") { KeyboardView() }
+            Tab("General", systemImage: "gearshape", value: "general") { GeneralView() }
         }
-        .frame(minWidth: 460, minHeight: 360)
+        .frame(minWidth: 520, minHeight: 360)
         .modifier(UpdateAnswer())
+    }
+}
+
+// What is about the app itself, not about one kind of device.
+struct GeneralView: View {
+    @AppStorage(menuBarIconKey) private var menuBarIcon = true
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: $menuBarIcon) {
+                    Text("Show in menu bar")
+                    Text("Without it, open \(appName) from Spotlight.")
+                }
+            }
+            Section("Updates") { UpdateRows() }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct Problem: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .symbolRenderingMode(.multicolor)
     }
 }
 
 struct ScreensView: View {
     @EnvironmentObject private var model: Model
-    @AppStorage(menuBarIconKey) private var menuBarIcon = true
 
     var body: some View {
         let screens = model.engine.screens
@@ -227,8 +258,6 @@ struct ScreensView: View {
                     Text("More in macOS")
                     Text("Resolution, refresh rate, arrangement, color profile and Night Shift.")
                 }
-                Toggle("Show in menu bar", isOn: $menuBarIcon)
-                UpdateRows()
             } footer: {
                 Text("Quitting puts every screen back to its earlier brightness and color. Monitor Settings stay as they are.")
             }

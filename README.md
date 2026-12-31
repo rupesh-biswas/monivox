@@ -16,7 +16,7 @@ MoniVox opens, and from then on it starts at every login. You find it in Spotlig
 
 - **It needs** a Mac with Apple silicon and macOS 26 or later.
 - **[The script](install.sh)** downloads the app that GitHub built from this source, checks its signature and puts it into your home folder.
-- **To update,** choose **Check for Updates…** in its menu. Or switch on **Update automatically** at the end of the Screens tab: MoniVox then looks for a new version once a day, soon after the screens go off, and installs it. The install line works too, and version 0.4 needs it once.
+- **To update,** choose **Check for Updates…** in its menu. Or switch on **Update automatically** in the General tab: MoniVox then looks for a new version once a day, soon after the screens go off, and installs it. The install line works too, and version 0.4 needs it once.
 - **It uses the internet** only for these updates. It sends nothing about you or your Mac, but as with any website, GitHub sees your internet address.
 - **From version 0.1 or the `displaymatch` tool:** the same line replaces them and leaves the volume keys on. The app matches your screens anew.
 
@@ -102,11 +102,17 @@ For a Logitech MX Master 3S connected by Bluetooth. It works without Logi Option
 - **Drag the screen to the next desktop:** choose Desktop on the Right for moving left and Desktop on the Left for moving right. Hold the thumb button and the screen follows your hand, as on a trackpad. On macOS 26 the desktop changes in one step instead.
 - **Everything stays on this Mac.** No account, no usage data, no cloud copy of your settings.
 
+## Keyboard
+
+- **Screenshots to the clipboard.** Switch on **Copy screenshots to the clipboard**, and the screenshot key of your keyboard and Shift-Command-4 copy the area you select, ready to paste, instead of saving a file on the Desktop. It is macOS's own setting (Shift-Command-5 > Options), so it covers every keyboard and Shift-Command-3 too, and it stays after you quit or remove MoniVox. Switched off, your earlier choice comes back.
+- **See each keyboard** and whether it is on Bluetooth or USB. This updates by itself.
+- **No permission needed.** MoniVox never sees what you type here.
+
 ### Which permission for what
 
 | You use | Permission in Privacy & Security |
 |---|---|
-| Screens, speakers, microphone | None |
+| Screens, speakers, microphone, Keyboard tab | None |
 | The Mouse tab, and buttons for Mission Control, App Exposé, Show Desktop, Apps or the wheel | Input Monitoring |
 | Buttons that press keys, such as Copy, Back, a desktop or a media key | Accessibility |
 | Volume Keys for Monitors | Accessibility |
@@ -177,7 +183,7 @@ $APP update           # the running app installs the newest version
 | `ddc.h`, `ddc.m` | Talking to a monitor over DDC/CI; every write is read back before it counts |
 | `volume-keys.m` | The volume keys, the on-screen level and the `monivox` command |
 | `mouse.m` | The mouse: its settings, its buttons and what they do |
-| `app.swift`, `window.swift`, `sound.swift`, `mouse.swift` | The window and the menu bar |
+| `app.swift`, `window.swift`, `sound.swift`, `mouse.swift`, `keyboard.swift` | The window and the menu bar |
 | `updates.swift` | Newer versions; the app carries a copy of `install.sh`, which finds and installs them |
 
 **To release,** raise the version in `src/Info.plist` and merge. GitHub [builds and signs the app](.github/workflows/build.yml), installs, updates and removes it on a fresh Mac, then publishes it. The signing key exists only as a secret of this repository.
