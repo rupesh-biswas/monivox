@@ -85,9 +85,15 @@ static bool movement_in(const uint8_t *body, CFIndex length, uint8_t feature, in
 static const double PAUSE = 0.09;
 // About 3 mm at any pointer speed.
 static int swipe_distance = 120;
-typedef struct { int x, y; double last; bool stroke_done; Gesture first; } Hold;
+typedef struct { int x, y; double last; bool started, stroke_done; Gesture first; } Hold;
 
 static Gesture moved(Hold *hold, int dx, int dy, double now) {
+    // The first report of a hold also carries how the pointer moved before it.
+    if (!hold->started) {
+        hold->started = true;
+        hold->last = now;
+        return NOTHING;
+    }
     if (now - hold->last > PAUSE) {
         hold->x = 0;
         hold->y = 0;
@@ -269,6 +275,13 @@ static int selfcheck(void) {
     h = (Hold){0}; count = 0;
     stroke(&h, &now, 5, 6, -4, &count);
     CHECK(count == 0 && released(&h) == CLICK);
+    // a hold starts with old movement: -3463 before a swipe to the right, 81 and 178 before a click
+    h = (Hold){0}; count = 0;
+    CHECK(moved(&h, -3463, 554, now += 0.008) == NOTHING);
+    CHECK(stroke(&h, &now, 20, 18, 1, &count) == RIGHT && count == 1);
+    h = (Hold){0}; count = 0;
+    CHECK(moved(&h, 81, 178, now += 0.008) == NOTHING && moved(&h, 1, -9, now += 0.008) == NOTHING);
+    CHECK(released(&h) == CLICK);
     // slanted, as real hands do it: the longer way counts, and it is no click
     h = (Hold){0}; count = 0;
     CHECK(stroke(&h, &now, 40, 14, 10, &count) == RIGHT && count == 1 && released(&h) == NOTHING);
